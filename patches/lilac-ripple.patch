@@ -105,16 +105,17 @@ index faaf35c0..01a1467a 100644
      VER_STR(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL, EXTRAVERSION)
  #define LAUNCHER_FIRMWARE_VERSION                                                                  \
 diff --git a/app/src/launcher/q1ultra_via_20250915.json b/app/src/launcher/q1ultra_via_20250915.json
-index 7306a21d..cfe76429 100644
+index 7306a21d..613feba2 100644
 --- a/app/src/launcher/q1ultra_via_20250915.json
 +++ b/app/src/launcher/q1ultra_via_20250915.json
-@@ -43,7 +43,8 @@
+@@ -43,7 +43,9 @@
                  ["Reactive Multiwide", 19],
                  ["Reactive Multinexus", 20],
                  ["Splash", 21],
 -                ["Solid Splash", 22]
 +                ["Solid Splash", 22],
-+                ["Lilac Ripple", 25]
++                ["Lilac Ripple", 25],
++                ["Lilac Rings", 26]
                ]
              },
              {
@@ -132,10 +133,10 @@ index 6bc750c6..078b9efe 100644
  zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 diff --git a/app/src/rgb/lilac_ripple.c b/app/src/rgb/lilac_ripple.c
 new file mode 100644
-index 00000000..def472d9
+index 00000000..f13ce12e
 --- /dev/null
 +++ b/app/src/rgb/lilac_ripple.c
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,395 @@
 +/*
 + * Lilac Ripple: the reactive backlight of noahbrauner.com's room keyboard
 + * (src/room/keyLight.ts), ported to the RGB matrix.
@@ -155,6 +156,9 @@ index 00000000..def472d9
 + * The shield's rgb_index.h names the keys this needs:
 + * LILAC_RIPPLE_KNOB_LED (the knob's place, which the site leaves unlit; NO_LED if none)
 + * and LILAC_RIPPLE_WORD_LEDS (the LEDs of n, o, a, h).
++ *
++ * Lilac Rings (the next effect id) is the same light over a dark board: only the
++ * pressed keys' flash, the rings and the spectrum wave, no base fill.
 + */
 +
 +#include "rgb_matrix.h"
@@ -183,16 +187,21 @@ index 00000000..def472d9
 +#define RIPPLE_FRONT_Q8 154  /* 0.6 * 256 */
 +#define RIPPLE_TAIL_Q8 384   /* 1.5 * 256 */
 +#define RIPPLE_MS 1700
-+#define RIPPLE_STRENGTH_Q8 563 /* 2.2 * 256 */
++/* The site adds 2.2 times the ring's color in a lit 3D scene; on bare LEDs that clips to white,
++ * so the ring is added at 1.0 and its lavender, pink and cyan stay colors (the purple
++ * stays deep, with lavender only as an accent). */
++#define RIPPLE_STRENGTH_Q8 256
 +/* The sweep moves 2 key units a second on top of the distance (d + s * 2). */
 +#define SWEEP_DRIFT_Q8 512
 +#define SWEEP_STEP_Q8 1152 /* 4.5 key units */
 +
 +/* FLASH: spike 2.4 over 0.28 s, 1.5 while held, fading over 0.55 s once let go,
 + * and the key counts as held for at least DIP.holdMs (70 ms). */
-+#define FLASH_SPIKE_Q8 614
++/* Scaled down from the site's 2.4 and 1.5 for the same reason: the spike reaches the light
++ * lavender keyboardKeyFlash, and a held key glows keyboardRippleNear's lavender. */
++#define FLASH_SPIKE_Q8 256
 +#define FLASH_SPIKE_MS 280
-+#define FLASH_HELD_Q8 384
++#define FLASH_HELD_Q8 256
 +#define FLASH_FADE_MS 550
 +#define FLASH_MIN_HOLD_MS 70
 +
@@ -317,7 +326,8 @@ index 00000000..def472d9
 +}
 +
 +void lilac_ripple_process(uint8_t row, uint8_t col, bool pressed) {
-+    if (rgb_matrix_config.mode != RGB_EFFECT_LILAC_RIPPLE) {
++    if (rgb_matrix_config.mode != RGB_EFFECT_LILAC_RIPPLE &&
++        rgb_matrix_config.mode != RGB_EFFECT_LILAC_RINGS) {
 +        return;
 +    }
 +    uint8_t leds[LED_HITS_TO_REMEMBER];
@@ -349,10 +359,12 @@ index 00000000..def472d9
 +    }
 +}
 +
-+/* The pressed key's own light, Q8, for LED i; clears the key once it has faded. */
-+static uint32_t flash_weight(uint8_t i, uint32_t now) {
++/* The pressed key's own light for LED i: the spike's and the hold's weights, Q8; clears the
++ * key once it has faded. */
++static void flash_weight(uint8_t i, uint32_t now, uint32_t *spike, uint32_t *hold) {
++    *spike = *hold = 0;
 +    if (key_state[i] == KEY_IDLE) {
-+        return 0;
++        return;
 +    }
 +    uint32_t down = down_at[i];
 +    uint32_t age = scaled_ms(elapsed(now, down));
@@ -363,12 +375,13 @@ index 00000000..def472d9
 +        since = scaled_ms(elapsed(now, up_start));
 +        if (since >= FLASH_FADE_MS && age >= FLASH_SPIKE_MS) {
 +            key_state[i] = KEY_IDLE;
-+            return 0;
++            return;
 +        }
 +    }
 +    uint32_t p = left_q8(age, FLASH_SPIKE_MS);
 +    uint32_t h = left_q8(since, FLASH_FADE_MS);
-+    return ((FLASH_SPIKE_Q8 * p * p) >> 16) + ((FLASH_HELD_Q8 * h * h) >> 16);
++    *spike = (FLASH_SPIKE_Q8 * p * p) >> 16;
++    *hold = (FLASH_HELD_Q8 * h * h) >> 16;
 +}
 +
 +/* A fully saturated hue (0..65535 around the wheel) as linear light, the site's hueRgb. */
@@ -403,7 +416,7 @@ index 00000000..def472d9
 +    return lo;
 +}
 +
-+bool lilac_ripple(effect_params_t *params) {
++static bool lilac_render(effect_params_t *params, bool with_base) {
 +    RGB_MATRIX_USE_LIMITS(led_min, led_max);
 +    uint32_t now = g_rgb_timer;
 +
@@ -425,7 +438,7 @@ index 00000000..def472d9
 +            egg_e = (in * out) >> 8;
 +        }
 +    }
-+    uint32_t base_w = 256 - ((EGG_DIM_Q8 * egg_e) >> 8);
++    uint32_t base_w = with_base ? 256 - ((EGG_DIM_Q8 * egg_e) >> 8) : 0;
 +    uint32_t egg_w = (EGG_STRENGTH_Q8 * egg_e) >> 8;
 +    uint32_t egg_turn = (egg_s * EGG_TURNS_Q16) / 1000;
 +
@@ -456,10 +469,11 @@ index 00000000..def472d9
 +        }
 +
 +        if (is_lit(i)) {
-+            uint32_t glow = flash_weight(i, now);
-+            if (glow) {
++            uint32_t spike, hold;
++            flash_weight(i, now, &spike, &hold);
++            if (spike || hold) {
 +                for (uint8_t c = 0; c < 3; c++) {
-+                    acc[c] += (flash_lin[c] * glow) >> 8;
++                    acc[c] += (flash_lin[c] * spike + (uint32_t)sweep_lin[0][c] * hold) >> 8;
 +                }
 +            }
 +
@@ -513,25 +527,31 @@ index 00000000..def472d9
 +    return zmk_rgb_matrix_check_finished_leds(led_max);
 +}
 +
++bool lilac_ripple(effect_params_t *params) { return lilac_render(params, true); }
++
++bool lilac_rings(effect_params_t *params) { return lilac_render(params, false); }
++
 +#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
 diff --git a/app/src/rgb/rgb_effects.c b/app/src/rgb/rgb_effects.c
-index b00e3b35..671cacb5 100644
+index b00e3b35..48c547cf 100644
 --- a/app/src/rgb/rgb_effects.c
 +++ b/app/src/rgb/rgb_effects.c
-@@ -34,6 +34,7 @@ bool led_eff_indicators(effect_params_t *params);
+@@ -34,6 +34,8 @@ bool led_eff_indicators(effect_params_t *params);
  
  bool mixed_rgb(effect_params_t *params);
  bool per_key_rgb(effect_params_t *params);
 +bool lilac_ripple(effect_params_t *params);
++bool lilac_rings(effect_params_t *params);
  
  #ifdef CONFIG_KEYCHRON_RGB_ENABLE
  #define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
-@@ -117,6 +118,9 @@ rgb_effect_func rgb_effect_funcs[] = {
+@@ -117,6 +119,10 @@ rgb_effect_func rgb_effect_funcs[] = {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      mixed_rgb,
  #endif
 +#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +    lilac_ripple,
++    lilac_rings,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
@@ -552,7 +572,7 @@ index 6c1105a3..1490ce87 100644
      void process_rgb_matrix_typing_heatmap(uint8_t row, uint8_t col);
      if (pressed) {
 diff --git a/app/src/rgb/rgb_matrix_conf.h b/app/src/rgb/rgb_matrix_conf.h
-index 0c924313..fa8042c6 100644
+index 0c924313..5c0cede5 100644
 --- a/app/src/rgb/rgb_matrix_conf.h
 +++ b/app/src/rgb/rgb_matrix_conf.h
 @@ -29,6 +29,9 @@
@@ -560,22 +580,23 @@ index 0c924313..fa8042c6 100644
  #define ENABLE_RGB_EFFECT_PER_KEY_RGB // 24
  #endif
 +#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
-+#define ENABLE_RGB_EFFECT_LILAC_RIPPLE // after the stock effects (25 with Keychron RGB)
++#define ENABLE_RGB_EFFECT_LILAC_RIPPLE // after the stock effects (25 with Keychron RGB, then Lilac Rings 26)
 +#endif
  // #define ENABLE_RGB_EFFECT_RUN                       //23
  
  enum rgb_effects {
-@@ -105,6 +108,9 @@ enum rgb_effects {
+@@ -105,6 +108,10 @@ enum rgb_effects {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      RGB_EFFECT_MIXED_RGB,
  #endif
 +#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +    RGB_EFFECT_LILAC_RIPPLE,
++    RGB_EFFECT_LILAC_RINGS,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
      RGB_EFFECT_RUN,
-@@ -118,9 +124,16 @@ enum rgb_effects {
+@@ -118,9 +125,16 @@ enum rgb_effects {
  #define RGB_MATRIX_VAL_STEP 20
  #define RGB_MATRIX_SPD_STEP 16
  #define RGB_MATRIX_DEFAULT_ON true

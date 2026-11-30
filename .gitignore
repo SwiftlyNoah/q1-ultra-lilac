@@ -4,3 +4,4 @@ ws/
 build/
 out/
 *.log
+test/build/
