@@ -1,0 +1,32 @@
+Lilac Ripple for the Keychron Q1 Ultra 8K
+
+The files in this repository (build.sh, lilac.conf, patches/, test/, launcher/) are under the MIT
+License in LICENSE. launcher/q1ultra_via_lilac.json is Keychron's q1ultra_via_20250915.json from
+Keychron/zmk with the two effects added.
+
+The firmware image published with the releases (q1-ultra-8k-ansi-lilac.bin) is built from this
+patch together with the following, and each part keeps its own license:
+
+  ZMK Firmware, Keychron's fork
+    https://github.com/Keychron/zmk, branch rtl8762g, commit 7f8d16732a3782e237915bff30a1f67de09268b7
+    MIT License, Copyright (c) 2020 The ZMK Contributors, with Keychron's changes.
+    Some files in Keychron's fork come from QMK and carry the GNU General Public License,
+    version 2 or later (for example app/src/launcher/send_string.c, dynamic_keymap.c,
+    mousekey.c and the files under app/src/rgb/keychron/). Those files keep that license.
+
+  Zephyr RTOS, Keychron's fork
+    https://github.com/Keychron/zephyr, commit 2c11634850f7d6b04e55a253d4506a6e7c8bd673
+    Apache License 2.0, Copyright the Zephyr Project contributors.
+    The Zephyr modules it pulls in (CMSIS, picolibc, mbedtls, tinycrypt and others) keep their
+    own licenses, stated in each module.
+
+  Realtek HAL, Keychron's fork
+    https://github.com/Keychron/hal_realtek, commit 3c8e0bf787d80bc98c0fe4041f660ee1bf091206
+    Apache License 2.0, Copyright Realtek Semiconductor Corp.
+
+Corresponding source for the firmware image: the commits above plus patches/lilac-ripple.patch,
+assembled by build.sh. Each release also attaches the patched ZMK application source as a
+tarball.
+
+Keychron, Q1 Ultra and Keychron Launcher are trademarks of Keychron. This project is not
+affiliated with or endorsed by Keychron or Realtek.

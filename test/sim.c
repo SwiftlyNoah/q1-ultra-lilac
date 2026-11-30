@@ -1,5 +1,5 @@
 /* Runs Lilac Ripple (25) and Lilac Rings (26) on the Mac: the rest color, a press,
- * the fade back, and the "noah" spectrum wave. `make -C test` or see run.sh. */
+ * the fade back, and the "noah" spectrum wave. Run it with test/run.sh. */
 #include <stdio.h>
 #include <stdlib.h>
 #include "rgb_matrix.h"
