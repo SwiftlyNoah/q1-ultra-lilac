@@ -36,9 +36,14 @@ it from Keychron's.
 These are renders of the effect on the website's 3D keyboard, not photos of the real board. The
 real LEDs show the same colors and timing but look different under keycaps.
 
-| A key press and its ripple | Fast typing, ripples stacking | Typing "noah", the spectrum wave |
-| --- | --- | --- |
-| ![The website's 3D keyboard with one key flashing lavender and a ring spreading from it](docs/website-ripple.png) | ![The website's 3D keyboard with several rings overlapping](docs/website-stacking.png) | ![The website's 3D keyboard lit in a spectrum across the board](docs/website-noah-wave.png) |
+<p>
+  <img src="docs/website-ripple.png" width="32%" alt="The website's 3D keyboard with one key flashing lavender and a ring spreading from it">
+  <img src="docs/website-stacking.png" width="32%" alt="The website's 3D keyboard with several rings overlapping">
+  <img src="docs/website-noah-wave.png" width="32%" alt="The website's 3D keyboard lit in a spectrum across the board">
+</p>
+
+From left: a key press and its ripple, fast typing with ripples stacking, and typing "noah" for the
+spectrum wave (all on the website).
 
 ## Supported hardware
 
