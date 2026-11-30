@@ -1,0 +1,6 @@
+.venv/
+.sdk/
+ws/
+build/
+out/
+*.log

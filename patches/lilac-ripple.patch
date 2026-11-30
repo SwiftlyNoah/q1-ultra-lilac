@@ -1,0 +1,597 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index 884b3d3e..4e9fa321 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -248,16 +248,16 @@ zephyr_cc_option(-Wfatal-errors)
+ # The header prepending tool is a available for Windows, Linux x86_64,
+ # and macOS ARM64.
+ # ---------------------------------------------------------------------------
+-if(WIN32)
++if(CMAKE_HOST_WIN32)
+   set(_PREPEND_HEADER tools/prepend_header/windows-x86_64/prepend_header.exe)
+-elseif(APPLE)
+-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
++elseif(CMAKE_HOST_APPLE)
++  if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+     set(_PREPEND_HEADER tools/prepend_header/darwin-arm64/prepend_header)
+   else()
+     message(FATAL_ERROR "Intel Mac is not supported. Please use an Apple Silicon Mac.")
+   endif()
+ else()
+-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
++  if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+     message(FATAL_ERROR "Linux ARM is not supported.")
+   else()
+     set(_PREPEND_HEADER tools/prepend_header/linux-x86_64/prepend_header)
+@@ -265,8 +265,8 @@ else()
+ endif()
+ 
+ add_custom_target(rtk_post_build ALL
+-  COMMAND ${_PREPEND_HEADER} -t app_code -p build/zephyr/zmk.bin -m 1 -c sha256 -b 15
+-  COMMAND ${CMAKE_COMMAND} -E rm -f build/zephyr/zmk_MP.bin
++  COMMAND ${_PREPEND_HEADER} -t app_code -p ${CMAKE_BINARY_DIR}/zephyr/zmk.bin -m 1 -c sha256 -b 15
++  COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/zephyr/zmk_MP.bin
+   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+ )
+ add_dependencies(rtk_post_build zephyr_final)
+diff --git a/app/Kconfig b/app/Kconfig
+index b6776f0d..1d63af09 100644
+--- a/app/Kconfig
++++ b/app/Kconfig
+@@ -674,6 +674,15 @@ config LAUNCHER_USER_SET_DEBOUNCE
+     default n
+ endif
+ 
++config ZMK_RGB_EFFECT_LILAC_RIPPLE
++    bool "Lilac Ripple RGB matrix effect"
++    depends on LED_STRIP
++    help
++      Adds the Lilac Ripple effect after the stock RGB matrix effects: a steady
++      base color, key flashes and rings that travel out from each press. The
++      shield's rgb_index.h must define LILAC_RIPPLE_KNOB_LED and
++      LILAC_RIPPLE_WORD_LEDS. The firmware version string gains "-lilac".
++
+ config ZMK_SSD1306
+     bool "enable ssd1306 display"
+     default n
+diff --git a/app/boards/shields/keychron_q1_ultra_ansi/rgb_index.h b/app/boards/shields/keychron_q1_ultra_ansi/rgb_index.h
+index fb56d2fe..e0f3f2e9 100644
+--- a/app/boards/shields/keychron_q1_ultra_ansi/rgb_index.h
++++ b/app/boards/shields/keychron_q1_ultra_ansi/rgb_index.h
+@@ -15,4 +15,8 @@
+ #define RGB_TEST_HOME_KEY 58
+ #define RGB_TEST_FN_KEY 77
+ 
++// Lilac Ripple: the knob's place (left unlit) and the LEDs of n, o, a, h.
++#define LILAC_RIPPLE_KNOB_LED 14
++#define LILAC_RIPPLE_WORD_LEDS {65, 39, 46, 51}
++
+ #endif
+diff --git a/app/src/launcher/launcher.c b/app/src/launcher/launcher.c
+index c56aec84..8ec20fcf 100644
+--- a/app/src/launcher/launcher.c
++++ b/app/src/launcher/launcher.c
+@@ -1077,11 +1077,15 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
+         len = strlen(__DATE__);
+         memcpy(&command_data[offset], __DATE__, len);
+ 
++#ifndef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
++        /* The longer version string leaves no room for the time in the 31 bytes
++         * after the command id. */
+         offset += len;
+         command_data[offset++] = ' ';
+ 
+         len = strlen(__TIME__);
+         memcpy(&command_data[offset], __TIME__, len);
++#endif
+ 
+         break;
+ 
+diff --git a/app/src/launcher/launcher.h b/app/src/launcher/launcher.h
+index faaf35c0..01a1467a 100644
+--- a/app/src/launcher/launcher.h
++++ b/app/src/launcher/launcher.h
+@@ -245,7 +245,12 @@ enum {
+ 
+ #define VER_STR1(a1, a2, a3, a4) "v" #a1 "." #a2 "." #a3 "-" a4
+ #define VER_STR(a1, a2, a3, a4) VER_STR1(a1, a2, a3, a4)
++#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
++/* Marks the custom build so host tools can tell it from Keychron's. */
++#define EXTRAVERSION "ZK-lilac"
++#else
+ #define EXTRAVERSION "ZK"
++#endif
+ #define LAUNCHER_VERSION_STRING                                                                    \
+     VER_STR(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL, EXTRAVERSION)
+ #define LAUNCHER_FIRMWARE_VERSION                                                                  \
+diff --git a/app/src/launcher/q1ultra_via_20250915.json b/app/src/launcher/q1ultra_via_20250915.json
+index 7306a21d..cfe76429 100644
+--- a/app/src/launcher/q1ultra_via_20250915.json
++++ b/app/src/launcher/q1ultra_via_20250915.json
+@@ -43,7 +43,8 @@
+                 ["Reactive Multiwide", 19],
+                 ["Reactive Multinexus", 20],
+                 ["Splash", 21],
+-                ["Solid Splash", 22]
++                ["Solid Splash", 22],
++                ["Lilac Ripple", 25]
+               ]
+             },
+             {
+diff --git a/app/src/rgb/CMakeLists.txt b/app/src/rgb/CMakeLists.txt
+index 6bc750c6..078b9efe 100644
+--- a/app/src/rgb/CMakeLists.txt
++++ b/app/src/rgb/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ target_sources(app PRIVATE rgb_effects.c)
+ target_sources(app PRIVATE rgb_matrix.c)
+ target_sources(app PRIVATE rgb_matrix_drivers.c)
++target_sources_ifdef(CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE app PRIVATE lilac_ripple.c)
+ add_subdirectory(lib8tion)
+ add_subdirectory(keychron)
+ zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/app/src/rgb/lilac_ripple.c b/app/src/rgb/lilac_ripple.c
+new file mode 100644
+index 00000000..def472d9
+--- /dev/null
++++ b/app/src/rgb/lilac_ripple.c
+@@ -0,0 +1,378 @@
++/*
++ * Lilac Ripple: the reactive backlight of noahbrauner.com's room keyboard
++ * (src/room/keyLight.ts), ported to the RGB matrix.
++ *
++ * Every key holds a steady base color (the Launcher's hue and saturation; the site's
++ * purple by default). A pressed key spikes toward a light lavender and fades once
++ * it is let go. Each press sends a ring of light out across the board, key to key,
++ * sweeping from lavender through pink to cyan as it fades. Presses stack (the
++ * last eight, from the hit tracker). Typing n, o, a, h in a row plays a spectrum
++ * wave over the whole board for a few seconds, with the base dimmed under it.
++ *
++ * Light is added in linear light as on the site, using integer math only: 16 bit
++ * linear channels (65535 is full), Q8 weights (256 is 1.0), distances in Q8 key
++ * units. The result is clamped, turned back into 8 bit sRGB, and scaled by the
++ * Launcher's brightness last, so the brightness control works as usual.
++ *
++ * The shield's rgb_index.h names the keys this needs:
++ * LILAC_RIPPLE_KNOB_LED (the knob's place, which the site leaves unlit; NO_LED if none)
++ * and LILAC_RIPPLE_WORD_LEDS (the LEDs of n, o, a, h).
++ */
++
++#include "rgb_matrix.h"
++
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++
++#include <zephyr/kernel.h>
++
++#ifndef LILAC_RIPPLE_WORD_LEDS
++#error "Lilac Ripple needs LILAC_RIPPLE_WORD_LEDS and LILAC_RIPPLE_KNOB_LED in the shield's rgb_index.h"
++#endif
++
++#ifdef CONFIG_KEYCHRON_RGB_ENABLE
++#define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
++    zmk_rgb_matrix_region_set_color(params->region, i, r, g, b)
++#endif
++
++/* One key unit in this board's LED space (g_led_config.point), as Q8 multipliers:
++ * keys sit about 14.67 apart across (Q to P) and 11.5 apart down (rows 1 to 5). */
++#define KU_X_Q8 4468 /* 256 * 256 / 14.67 */
++#define KU_Y_Q8 5699 /* 256 * 256 / 11.5 */
++
++/* RIPPLE on the site: 13 key units a second, front 0.6 and tail 1.5 key units,
++ * 1.7 s of life, strength 2.2. */
++#define RIPPLE_SPEED_Q8 3328 /* 13 * 256 */
++#define RIPPLE_FRONT_Q8 154  /* 0.6 * 256 */
++#define RIPPLE_TAIL_Q8 384   /* 1.5 * 256 */
++#define RIPPLE_MS 1700
++#define RIPPLE_STRENGTH_Q8 563 /* 2.2 * 256 */
++/* The sweep moves 2 key units a second on top of the distance (d + s * 2). */
++#define SWEEP_DRIFT_Q8 512
++#define SWEEP_STEP_Q8 1152 /* 4.5 key units */
++
++/* FLASH: spike 2.4 over 0.28 s, 1.5 while held, fading over 0.55 s once let go,
++ * and the key counts as held for at least DIP.holdMs (70 ms). */
++#define FLASH_SPIKE_Q8 614
++#define FLASH_SPIKE_MS 280
++#define FLASH_HELD_Q8 384
++#define FLASH_FADE_MS 550
++#define FLASH_MIN_HOLD_MS 70
++
++/* EGG: 4.5 s, in over 0.5 s, out over 1.2 s, 0.55 hue turns a second, strength
++ * 1.5, the base dimmed to 0.08. */
++#define EGG_MS 4500
++#define EGG_IN_MS 500
++#define EGG_OUT_MS 1200
++#define EGG_TURNS_Q16 36045 /* 0.55 * 65536 */
++#define EGG_STRENGTH_Q8 384
++#define EGG_DIM_Q8 235 /* (1 - 0.08) * 256 */
++
++/* sRGB 8 bit to linear light, 0 to 65535. */
++static const uint16_t srgb_to_linear[256] = {
++    0,     20,    40,    60,    80,    99,    119,   139,   159,   179,   199,   219,   241,
++    264,   288,   313,   340,   367,   396,   427,   458,   491,   526,   562,   599,   637,
++    677,   718,   761,   805,   851,   898,   947,   997,   1048,  1101,  1156,  1212,  1270,
++    1330,  1391,  1453,  1517,  1583,  1651,  1720,  1790,  1863,  1937,  2013,  2090,  2170,
++    2250,  2333,  2418,  2504,  2592,  2681,  2773,  2866,  2961,  3058,  3157,  3258,  3360,
++    3464,  3570,  3678,  3788,  3900,  4014,  4129,  4247,  4366,  4488,  4611,  4736,  4864,
++    4993,  5124,  5257,  5392,  5530,  5669,  5810,  5953,  6099,  6246,  6395,  6547,  6700,
++    6856,  7014,  7174,  7335,  7500,  7666,  7834,  8004,  8177,  8352,  8528,  8708,  8889,
++    9072,  9258,  9445,  9635,  9828,  10022, 10219, 10417, 10619, 10822, 11028, 11235, 11446,
++    11658, 11873, 12090, 12309, 12530, 12754, 12980, 13209, 13440, 13673, 13909, 14146, 14387,
++    14629, 14874, 15122, 15371, 15623, 15878, 16135, 16394, 16656, 16920, 17187, 17456, 17727,
++    18001, 18277, 18556, 18837, 19121, 19407, 19696, 19987, 20281, 20577, 20876, 21177, 21481,
++    21787, 22096, 22407, 22721, 23038, 23357, 23678, 24002, 24329, 24658, 24990, 25325, 25662,
++    26001, 26344, 26688, 27036, 27386, 27739, 28094, 28452, 28813, 29176, 29542, 29911, 30282,
++    30656, 31033, 31412, 31794, 32179, 32567, 32957, 33350, 33745, 34143, 34544, 34948, 35355,
++    35764, 36176, 36591, 37008, 37429, 37852, 38278, 38706, 39138, 39572, 40009, 40449, 40891,
++    41337, 41785, 42236, 42690, 43147, 43606, 44069, 44534, 45002, 45473, 45947, 46423, 46903,
++    47385, 47871, 48359, 48850, 49344, 49841, 50341, 50844, 51349, 51858, 52369, 52884, 53401,
++    53921, 54445, 54971, 55500, 56032, 56567, 57105, 57646, 58190, 58737, 59287, 59840, 60396,
++    60955, 61517, 62082, 62650, 63221, 63795, 64372, 64952, 65535,
++};
++
++/* exp(-u * u) for u = i / 32, scaled to 255: the ring's soft edges out to 3 widths. */
++static const uint8_t gauss[97] = {
++    255, 255, 254, 253, 251, 249, 246, 243, 240, 236, 231, 227, 222, 216, 211, 205, 199,
++    192, 186, 179, 173, 166, 159, 152, 145, 139, 132, 125, 119, 112, 106, 100, 94,  88,
++    82,  77,  72,  67,  62,  58,  53,  49,  46,  42,  38,  35,  32,  29,  27,  24,  22,
++    20,  18,  16,  15,  13,  12,  11,  10,  9,   8,   7,   6,   5,   5,   4,   4,   3,
++    3,   2,   2,   2,   2,   1,   1,   1,   1,   1,   1,   1,   0,   0,   0,   0,   0,
++    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++};
++
++/* palette.ts in linear light: keyboardKeyFlash, then the sweep keyboardRippleNear,
++ * keyboardRippleMid, keyboardRippleFar. */
++static const int32_t flash_lin[3] = {50844, 45002, 65535};
++static const int32_t sweep_lin[3][3] = {
++    {26001, 16920, 65535},
++    {65535, 7014, 37852},
++    {3678, 44069, 65535},
++};
++
++enum key_state { KEY_IDLE, KEY_HELD, KEY_RELEASED };
++
++/* Written by the key scan (lilac_ripple_process), read while rendering. Word sized
++ * stores, and a torn read only costs one frame of light. */
++static uint32_t down_at[RGB_MATRIX_LED_COUNT];
++static uint32_t up_at[RGB_MATRIX_LED_COUNT];
++static uint8_t key_state[RGB_MATRIX_LED_COUNT];
++static uint32_t egg_at;
++static bool egg_on;
++static uint8_t word_pos;
++
++static const uint8_t word_leds[] = LILAC_RIPPLE_WORD_LEDS;
++
++static uint32_t isqrt32(uint32_t x) {
++    uint32_t res = 0, bit = 1UL << 30;
++    while (bit > x) {
++        bit >>= 2;
++    }
++    while (bit) {
++        if (x >= res + bit) {
++            x -= res + bit;
++            res = (res >> 1) + bit;
++        } else {
++            res >>= 1;
++        }
++        bit >>= 2;
++    }
++    return res;
++}
++
++/* smoothstep on Q8: x * x * (3 - 2x), x in 0..256. */
++static inline uint32_t smooth_q8(uint32_t x) {
++    if (x >= 256) {
++        return 256;
++    }
++    return (x * x * (768 - 2 * x)) >> 16;
++}
++
++/* (1 - min(a / span, 1)) in Q8. */
++static inline uint32_t left_q8(uint32_t a, uint32_t span) {
++    return a >= span ? 0 : 256 - (a * 256) / span;
++}
++
++/* Milliseconds from then to now; 0 when then is newer (a key scanned after this
++ * frame's clock was read). */
++static inline uint32_t elapsed(uint32_t now, uint32_t then) {
++    return (int32_t)(now - then) > 0 ? now - then : 0;
++}
++
++/* The Launcher's speed scales time: 0.5x at 0, 1x at the default 127, 1.5x at 255.
++ * Every caller only cares about the first few seconds, so long spans are capped. */
++static inline uint32_t scaled_ms(uint32_t ms) {
++    if (ms > 60000) {
++        ms = 60000;
++    }
++    return (ms * (64 + ((uint32_t)rgb_matrix_config.speed + 1) / 2)) >> 7;
++}
++
++static inline bool is_lit(uint8_t i) { return i != LILAC_RIPPLE_KNOB_LED; }
++
++static void start_egg(uint32_t now) {
++    uint32_t s = elapsed(now, egg_at);
++    /* Set off again while it plays: it keeps going at full strength rather than
++     * fading in again. */
++    egg_at = (egg_on && s > EGG_IN_MS && s < EGG_MS) ? now - EGG_IN_MS : now;
++    egg_on = true;
++}
++
++void lilac_ripple_process(uint8_t row, uint8_t col, bool pressed) {
++    if (rgb_matrix_config.mode != RGB_EFFECT_LILAC_RIPPLE) {
++        return;
++    }
++    uint8_t leds[LED_HITS_TO_REMEMBER];
++    uint8_t count = zmk_rgb_matrix_map_row_column_to_led(row, col, leds);
++    uint32_t now = k_uptime_get_32();
++    for (uint8_t n = 0; n < count; n++) {
++        uint8_t i = leds[n];
++        if (i >= RGB_MATRIX_LED_COUNT || !is_lit(i)) {
++            continue;
++        }
++        if (pressed) {
++            down_at[i] = now;
++            key_state[i] = KEY_HELD;
++            /* The word: its next letter moves it on, its first starts it over, any
++             * other key clears it. */
++            if (i == word_leds[word_pos]) {
++                word_pos++;
++            } else {
++                word_pos = i == word_leds[0] ? 1 : 0;
++            }
++            if (word_pos == sizeof(word_leds)) {
++                word_pos = 0;
++                start_egg(now);
++            }
++        } else if (key_state[i] == KEY_HELD) {
++            up_at[i] = now;
++            key_state[i] = KEY_RELEASED;
++        }
++    }
++}
++
++/* The pressed key's own light, Q8, for LED i; clears the key once it has faded. */
++static uint32_t flash_weight(uint8_t i, uint32_t now) {
++    if (key_state[i] == KEY_IDLE) {
++        return 0;
++    }
++    uint32_t down = down_at[i];
++    uint32_t age = scaled_ms(elapsed(now, down));
++    uint32_t since = 0;
++    if (key_state[i] == KEY_RELEASED) {
++        uint32_t up = up_at[i];
++        uint32_t up_start = (int32_t)(up - (down + FLASH_MIN_HOLD_MS)) > 0 ? up : down + FLASH_MIN_HOLD_MS;
++        since = scaled_ms(elapsed(now, up_start));
++        if (since >= FLASH_FADE_MS && age >= FLASH_SPIKE_MS) {
++            key_state[i] = KEY_IDLE;
++            return 0;
++        }
++    }
++    uint32_t p = left_q8(age, FLASH_SPIKE_MS);
++    uint32_t h = left_q8(since, FLASH_FADE_MS);
++    return ((FLASH_SPIKE_Q8 * p * p) >> 16) + ((FLASH_HELD_Q8 * h * h) >> 16);
++}
++
++/* A fully saturated hue (0..65535 around the wheel) as linear light, the site's hueRgb. */
++static void hue_linear(uint32_t h, int32_t out[3]) {
++    static const uint8_t ks[3] = {5, 3, 1};
++    for (uint8_t c = 0; c < 3; c++) {
++        int32_t x = (int32_t)((ks[c] * 65536 + h * 6) % (6 * 65536));
++        int32_t m = x < 4 * 65536 - x ? x : 4 * 65536 - x;
++        m = m < 0 ? 0 : (m > 65536 ? 65536 : m);
++        uint32_t s = 65536 - m; /* 0..65536 in sRGB */
++        out[c] = srgb_to_linear[s >= 65536 ? 255 : (s * 255 + 32768) >> 16];
++    }
++}
++
++static uint8_t linear_to_srgb(uint32_t v) {
++    if (v >= 65535) {
++        return 255;
++    }
++    /* The nearest table entry, by binary search. */
++    uint8_t lo = 0, hi = 255;
++    while (lo < hi) {
++        uint8_t mid = lo + (hi - lo) / 2;
++        if (srgb_to_linear[mid] < v) {
++            lo = mid + 1;
++        } else {
++            hi = mid;
++        }
++    }
++    if (lo > 0 && v - srgb_to_linear[lo - 1] < srgb_to_linear[lo] - v) {
++        lo--;
++    }
++    return lo;
++}
++
++bool lilac_ripple(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t now = g_rgb_timer;
++
++    HSV base_hsv = rgb_matrix_config.hsv;
++    base_hsv.v = 255;
++    RGB base_rgb = rgb_matrix_hsv_to_rgb(base_hsv);
++    const int32_t base_lin[3] = {srgb_to_linear[base_rgb.r], srgb_to_linear[base_rgb.g],
++                                 srgb_to_linear[base_rgb.b]};
++
++    /* The spectrum wave's strength e (Q8) and how far it has turned. */
++    uint32_t egg_e = 0, egg_s = 0;
++    if (egg_on) {
++        egg_s = elapsed(now, egg_at);
++        if (egg_s >= EGG_MS) {
++            egg_on = false;
++        } else {
++            uint32_t in = smooth_q8((egg_s * 256) / EGG_IN_MS);
++            uint32_t out = smooth_q8(((EGG_MS - egg_s) * 256) / EGG_OUT_MS);
++            egg_e = (in * out) >> 8;
++        }
++    }
++    uint32_t base_w = 256 - ((EGG_DIM_Q8 * egg_e) >> 8);
++    uint32_t egg_w = (EGG_STRENGTH_Q8 * egg_e) >> 8;
++    uint32_t egg_turn = (egg_s * EGG_TURNS_Q16) / 1000;
++
++    /* Each remembered press: its age, ring front and fade. */
++    uint8_t hits = g_last_hit_tracker.count;
++    uint32_t hit_t[LED_HITS_TO_REMEMBER];
++    int32_t hit_front[LED_HITS_TO_REMEMBER];
++    uint32_t hit_fade[LED_HITS_TO_REMEMBER];
++    for (uint8_t j = 0; j < hits; j++) {
++        uint32_t t = scaled_ms(g_last_hit_tracker.tick[j]);
++        hit_t[j] = t;
++        hit_fade[j] = 0;
++        if (t >= RIPPLE_MS || !is_lit(g_last_hit_tracker.index[j])) {
++            continue;
++        }
++        hit_front[j] = (int32_t)((t * RIPPLE_SPEED_Q8) / 1000);
++        /* 2.2 * (1 - t / 1.7)^1.5 */
++        uint32_t p = 65536 - (t * 65536) / RIPPLE_MS;
++        uint32_t p15 = (p * isqrt32(p << 8)) >> 12; /* p * sqrt(p), Q16 */
++        hit_fade[j] = (RIPPLE_STRENGTH_Q8 * p15) >> 16;
++    }
++
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        uint32_t acc[3];
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = (base_lin[c] * base_w) >> 8;
++        }
++
++        if (is_lit(i)) {
++            uint32_t glow = flash_weight(i, now);
++            if (glow) {
++                for (uint8_t c = 0; c < 3; c++) {
++                    acc[c] += (flash_lin[c] * glow) >> 8;
++                }
++            }
++
++            for (uint8_t j = 0; j < hits; j++) {
++                if (!hit_fade[j] || g_last_hit_tracker.index[j] == i) {
++                    continue;
++                }
++                int32_t dx = ((int32_t)g_led_config.point[i].x - g_last_hit_tracker.x[j]) * KU_X_Q8 >> 8;
++                int32_t dy = ((int32_t)g_led_config.point[i].y - g_last_hit_tracker.y[j]) * KU_Y_Q8 >> 8;
++                int32_t d = (int32_t)isqrt32((uint32_t)(dx * dx + dy * dy));
++                int32_t x = d - hit_front[j];
++                if (x > 3 * RIPPLE_FRONT_Q8 || -x > 3 * RIPPLE_TAIL_Q8) {
++                    continue;
++                }
++                uint32_t w = x > 0 ? RIPPLE_FRONT_Q8 : RIPPLE_TAIL_Q8;
++                uint32_t u = ((uint32_t)(x < 0 ? -x : x) * 32) / w;
++                uint32_t k = (hit_fade[j] * gauss[u > 96 ? 96 : u]) >> 8;
++                if (!k) {
++                    continue;
++                }
++                /* The sweep's color at d + 2s key units out. */
++                uint32_t pos = d + (hit_t[j] * SWEEP_DRIFT_Q8) / 1000;
++                uint32_t sw = (pos * 256) / SWEEP_STEP_Q8;
++                if (sw > 512) {
++                    sw = 512;
++                }
++                uint8_t seg = sw >= 256 ? 1 : 0;
++                int32_t f = (int32_t)smooth_q8(sw - seg * 256);
++                for (uint8_t c = 0; c < 3; c++) {
++                    int32_t a = sweep_lin[seg][c], b = sweep_lin[seg + 1][c];
++                    int32_t col = a + (((b - a) * f) >> 8);
++                    acc[c] += ((uint32_t)col * k) >> 8;
++                }
++            }
++
++            if (egg_w) {
++                uint32_t across = ((uint32_t)g_led_config.point[i].x * 65536) / 224;
++                int32_t hue[3];
++                hue_linear((across - egg_turn) & 0xFFFF, hue);
++                for (uint8_t c = 0; c < 3; c++) {
++                    acc[c] += ((uint32_t)hue[c] * egg_w) >> 8;
++                }
++            }
++        }
++
++        uint8_t v = rgb_matrix_config.hsv.v;
++        zmk_rgb_matrix_set_color(i, scale8(linear_to_srgb(acc[0]), v),
++                                 scale8(linear_to_srgb(acc[1]), v),
++                                 scale8(linear_to_srgb(acc[2]), v));
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
+diff --git a/app/src/rgb/rgb_effects.c b/app/src/rgb/rgb_effects.c
+index b00e3b35..671cacb5 100644
+--- a/app/src/rgb/rgb_effects.c
++++ b/app/src/rgb/rgb_effects.c
+@@ -34,6 +34,7 @@ bool led_eff_indicators(effect_params_t *params);
+ 
+ bool mixed_rgb(effect_params_t *params);
+ bool per_key_rgb(effect_params_t *params);
++bool lilac_ripple(effect_params_t *params);
+ 
+ #ifdef CONFIG_KEYCHRON_RGB_ENABLE
+ #define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
+@@ -117,6 +118,9 @@ rgb_effect_func rgb_effect_funcs[] = {
+ #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
+     mixed_rgb,
+ #endif
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++    lilac_ripple,
++#endif
+ 
+ #ifdef ENABLE_RGB_EFFECT_RUN
+     rgb_run,
+diff --git a/app/src/rgb/rgb_matrix.c b/app/src/rgb/rgb_matrix.c
+index 6c1105a3..1490ce87 100644
+--- a/app/src/rgb/rgb_matrix.c
++++ b/app/src/rgb/rgb_matrix.c
+@@ -163,6 +163,10 @@ void process_rgb_matrix(uint8_t row, uint8_t col, bool pressed) {
+         last_hit_buffer.count++;
+     }
+ 
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++    void lilac_ripple_process(uint8_t row, uint8_t col, bool pressed);
++    lilac_ripple_process(row, col, pressed);
++#endif
+ #ifdef ENABLE_RGB_EFFECT_TYPING_HEATMAP
+     void process_rgb_matrix_typing_heatmap(uint8_t row, uint8_t col);
+     if (pressed) {
+diff --git a/app/src/rgb/rgb_matrix_conf.h b/app/src/rgb/rgb_matrix_conf.h
+index 0c924313..fa8042c6 100644
+--- a/app/src/rgb/rgb_matrix_conf.h
++++ b/app/src/rgb/rgb_matrix_conf.h
+@@ -29,6 +29,9 @@
+ #define ENABLE_RGB_EFFECT_MIXED_RGB   // 23
+ #define ENABLE_RGB_EFFECT_PER_KEY_RGB // 24
+ #endif
++#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
++#define ENABLE_RGB_EFFECT_LILAC_RIPPLE // after the stock effects (25 with Keychron RGB)
++#endif
+ // #define ENABLE_RGB_EFFECT_RUN                       //23
+ 
+ enum rgb_effects {
+@@ -105,6 +108,9 @@ enum rgb_effects {
+ #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
+     RGB_EFFECT_MIXED_RGB,
+ #endif
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++    RGB_EFFECT_LILAC_RIPPLE,
++#endif
+ 
+ #ifdef ENABLE_RGB_EFFECT_RUN
+     RGB_EFFECT_RUN,
+@@ -118,9 +124,16 @@ enum rgb_effects {
+ #define RGB_MATRIX_VAL_STEP 20
+ #define RGB_MATRIX_SPD_STEP 16
+ #define RGB_MATRIX_DEFAULT_ON true
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++/* After a reset: Lilac Ripple over the site's purple (#5a1fd6 is hue 183, sat 218). */
++#define RGB_MATRIX_DEFAULT_MODE RGB_EFFECT_LILAC_RIPPLE
++#define RGB_MATRIX_DEFAULT_HUE 183
++#define RGB_MATRIX_DEFAULT_SAT 218
++#else
+ #define RGB_MATRIX_DEFAULT_MODE RGB_EFFECT_CYCLE_LEFT_RIGHT
+ #define RGB_MATRIX_DEFAULT_HUE 0
+ #define RGB_MATRIX_DEFAULT_SAT UINT8_MAX
++#endif
+ #define RGB_MATRIX_DEFAULT_VAL RGB_MATRIX_MAXIMUM_BRIGHTNESS
+ #define RGB_MATRIX_DEFAULT_SPD (UINT8_MAX / 2)
+ #define RGB_MATRIX_LED_FLUSH_LIMIT 18 // 16
+diff --git a/app/tools/prepend_header/darwin-arm64/prepend_header b/app/tools/prepend_header/darwin-arm64/prepend_header
+old mode 100644
+new mode 100755
