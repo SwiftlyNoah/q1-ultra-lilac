@@ -35,10 +35,10 @@ index 884b3d3e..4e9fa321 100644
  )
  add_dependencies(rtk_post_build zephyr_final)
 diff --git a/app/Kconfig b/app/Kconfig
-index b6776f0d..1d63af09 100644
+index b6776f0d..98c86f59 100644
 --- a/app/Kconfig
 +++ b/app/Kconfig
-@@ -674,6 +674,15 @@ config LAUNCHER_USER_SET_DEBOUNCE
+@@ -674,6 +674,17 @@ config LAUNCHER_USER_SET_DEBOUNCE
      default n
  endif
  
@@ -49,7 +49,9 @@ index b6776f0d..1d63af09 100644
 +      Adds the Lilac Ripple effect after the stock RGB matrix effects: a steady
 +      base color, key flashes and rings that travel out from each press. The
 +      shield's rgb_index.h must define LILAC_RIPPLE_KNOB_LED and
-+      LILAC_RIPPLE_WORD_LEDS. The firmware version string gains "-lilac".
++      LILAC_RIPPLE_WORD_LEDS. Also adds the Lilac scene effects (Glow, Drift,
++      Candle, Ember, Sunrise, Sunset, Rain, Aurora). The firmware version string
++      gains "-lilac2".
 +
  config ZMK_SSD1306
      bool "enable ssd1306 display"
@@ -88,16 +90,17 @@ index c56aec84..8ec20fcf 100644
          break;
  
 diff --git a/app/src/launcher/launcher.h b/app/src/launcher/launcher.h
-index faaf35c0..01a1467a 100644
+index faaf35c0..03ddbe7e 100644
 --- a/app/src/launcher/launcher.h
 +++ b/app/src/launcher/launcher.h
-@@ -245,7 +245,12 @@ enum {
+@@ -245,7 +245,13 @@ enum {
  
  #define VER_STR1(a1, a2, a3, a4) "v" #a1 "." #a2 "." #a3 "-" a4
  #define VER_STR(a1, a2, a3, a4) VER_STR1(a1, a2, a3, a4)
 +#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
 +/* Marks the custom build so host tools can tell it from Keychron's. */
-+#define EXTRAVERSION "ZK-lilac"
++/* "lilac2": with the scene effects 27 to 34 (host tools check for it before using them). */
++#define EXTRAVERSION "ZK-lilac2"
 +#else
  #define EXTRAVERSION "ZK"
 +#endif
@@ -105,38 +108,74 @@ index faaf35c0..01a1467a 100644
      VER_STR(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL, EXTRAVERSION)
  #define LAUNCHER_FIRMWARE_VERSION                                                                  \
 diff --git a/app/src/launcher/q1ultra_via_20250915.json b/app/src/launcher/q1ultra_via_20250915.json
-index 7306a21d..613feba2 100644
+index 7306a21d..c3a54edc 100644
 --- a/app/src/launcher/q1ultra_via_20250915.json
 +++ b/app/src/launcher/q1ultra_via_20250915.json
-@@ -43,7 +43,9 @@
+@@ -43,7 +43,17 @@
                  ["Reactive Multiwide", 19],
                  ["Reactive Multinexus", 20],
                  ["Splash", 21],
 -                ["Solid Splash", 22]
 +                ["Solid Splash", 22],
 +                ["Lilac Ripple", 25],
-+                ["Lilac Rings", 26]
++                ["Lilac Rings", 26],
++                ["Lilac Glow", 27],
++                ["Lilac Drift", 28],
++                ["Lilac Candle", 29],
++                ["Lilac Ember", 30],
++                ["Lilac Sunrise", 31],
++                ["Lilac Sunset", 32],
++                ["Lilac Rain", 33],
++                ["Lilac Aurora", 34]
                ]
              },
              {
 diff --git a/app/src/rgb/CMakeLists.txt b/app/src/rgb/CMakeLists.txt
-index 6bc750c6..078b9efe 100644
+index 6bc750c6..eee284f7 100644
 --- a/app/src/rgb/CMakeLists.txt
 +++ b/app/src/rgb/CMakeLists.txt
 @@ -1,6 +1,7 @@
  target_sources(app PRIVATE rgb_effects.c)
  target_sources(app PRIVATE rgb_matrix.c)
  target_sources(app PRIVATE rgb_matrix_drivers.c)
-+target_sources_ifdef(CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE app PRIVATE lilac_ripple.c)
++target_sources_ifdef(CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE app PRIVATE lilac_ripple.c lilac_scenes.c)
  add_subdirectory(lib8tion)
  add_subdirectory(keychron)
  zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/app/src/rgb/lilac.h b/app/src/rgb/lilac.h
+new file mode 100644
+index 00000000..49f5a4b3
+--- /dev/null
++++ b/app/src/rgb/lilac.h
+@@ -0,0 +1,22 @@
++/*
++ * What Lilac Ripple (lilac_ripple.c) shares with the Lilac scene effects (lilac_scenes.c):
++ * linear light, a few integer helpers and the pressed keys' flash.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/* sRGB 8 bit to linear light, 0 to 65535, and back (the nearest entry). */
++extern const uint16_t lilac_srgb_to_linear[256];
++uint8_t lilac_linear_to_srgb(uint32_t v);
++uint32_t lilac_isqrt32(uint32_t x);
++/* smoothstep on Q8: x in 0..256. */
++uint32_t lilac_smooth_q8(uint32_t x);
++/* The Launcher's speed applied to a span of up to a minute: 0.5x at 0, 1x at 127, 1.5x at 255. */
++uint32_t lilac_scaled_ms(uint32_t ms);
++/* False for the knob's LED, which every Lilac effect leaves dark. */
++bool lilac_is_lit(uint8_t i);
++/* A pressed key's own light at `now`: the spike's and the hold's weights, Q8 (lilac_ripple_process
++ * tracks the keys in Lilac Ripple, Lilac Rings and Lilac Glow). */
++void lilac_flash_weight(uint8_t i, uint32_t now, uint32_t *spike, uint32_t *hold);
 diff --git a/app/src/rgb/lilac_ripple.c b/app/src/rgb/lilac_ripple.c
 new file mode 100644
-index 00000000..f13ce12e
+index 00000000..8e109055
 --- /dev/null
 +++ b/app/src/rgb/lilac_ripple.c
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,398 @@
 +/*
 + * Lilac Ripple: the reactive backlight of noahbrauner.com's room keyboard
 + * (src/room/keyLight.ts), ported to the RGB matrix.
@@ -166,6 +205,8 @@ index 00000000..f13ce12e
 +#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +
 +#include <zephyr/kernel.h>
++
++#include "lilac.h"
 +
 +#ifndef LILAC_RIPPLE_WORD_LEDS
 +#error "Lilac Ripple needs LILAC_RIPPLE_WORD_LEDS and LILAC_RIPPLE_KNOB_LED in the shield's rgb_index.h"
@@ -215,7 +256,7 @@ index 00000000..f13ce12e
 +#define EGG_DIM_Q8 235 /* (1 - 0.08) * 256 */
 +
 +/* sRGB 8 bit to linear light, 0 to 65535. */
-+static const uint16_t srgb_to_linear[256] = {
++const uint16_t lilac_srgb_to_linear[256] = {
 +    0,     20,    40,    60,    80,    99,    119,   139,   159,   179,   199,   219,   241,
 +    264,   288,   313,   340,   367,   396,   427,   458,   491,   526,   562,   599,   637,
 +    677,   718,   761,   805,   851,   898,   947,   997,   1048,  1101,  1156,  1212,  1270,
@@ -270,7 +311,7 @@ index 00000000..f13ce12e
 +
 +static const uint8_t word_leds[] = LILAC_RIPPLE_WORD_LEDS;
 +
-+static uint32_t isqrt32(uint32_t x) {
++uint32_t lilac_isqrt32(uint32_t x) {
 +    uint32_t res = 0, bit = 1UL << 30;
 +    while (bit > x) {
 +        bit >>= 2;
@@ -288,7 +329,7 @@ index 00000000..f13ce12e
 +}
 +
 +/* smoothstep on Q8: x * x * (3 - 2x), x in 0..256. */
-+static inline uint32_t smooth_q8(uint32_t x) {
++uint32_t lilac_smooth_q8(uint32_t x) {
 +    if (x >= 256) {
 +        return 256;
 +    }
@@ -308,14 +349,14 @@ index 00000000..f13ce12e
 +
 +/* The Launcher's speed scales time: 0.5x at 0, 1x at the default 127, 1.5x at 255.
 + * Every caller only cares about the first few seconds, so long spans are capped. */
-+static inline uint32_t scaled_ms(uint32_t ms) {
++uint32_t lilac_scaled_ms(uint32_t ms) {
 +    if (ms > 60000) {
 +        ms = 60000;
 +    }
 +    return (ms * (64 + ((uint32_t)rgb_matrix_config.speed + 1) / 2)) >> 7;
 +}
 +
-+static inline bool is_lit(uint8_t i) { return i != LILAC_RIPPLE_KNOB_LED; }
++bool lilac_is_lit(uint8_t i) { return i != LILAC_RIPPLE_KNOB_LED; }
 +
 +static void start_egg(uint32_t now) {
 +    uint32_t s = elapsed(now, egg_at);
@@ -327,7 +368,8 @@ index 00000000..f13ce12e
 +
 +void lilac_ripple_process(uint8_t row, uint8_t col, bool pressed) {
 +    if (rgb_matrix_config.mode != RGB_EFFECT_LILAC_RIPPLE &&
-+        rgb_matrix_config.mode != RGB_EFFECT_LILAC_RINGS) {
++        rgb_matrix_config.mode != RGB_EFFECT_LILAC_RINGS &&
++        rgb_matrix_config.mode != RGB_EFFECT_LILAC_GLOW) {
 +        return;
 +    }
 +    uint8_t leds[LED_HITS_TO_REMEMBER];
@@ -335,7 +377,7 @@ index 00000000..f13ce12e
 +    uint32_t now = k_uptime_get_32();
 +    for (uint8_t n = 0; n < count; n++) {
 +        uint8_t i = leds[n];
-+        if (i >= RGB_MATRIX_LED_COUNT || !is_lit(i)) {
++        if (i >= RGB_MATRIX_LED_COUNT || !lilac_is_lit(i)) {
 +            continue;
 +        }
 +        if (pressed) {
@@ -361,18 +403,18 @@ index 00000000..f13ce12e
 +
 +/* The pressed key's own light for LED i: the spike's and the hold's weights, Q8; clears the
 + * key once it has faded. */
-+static void flash_weight(uint8_t i, uint32_t now, uint32_t *spike, uint32_t *hold) {
++void lilac_flash_weight(uint8_t i, uint32_t now, uint32_t *spike, uint32_t *hold) {
 +    *spike = *hold = 0;
 +    if (key_state[i] == KEY_IDLE) {
 +        return;
 +    }
 +    uint32_t down = down_at[i];
-+    uint32_t age = scaled_ms(elapsed(now, down));
++    uint32_t age = lilac_scaled_ms(elapsed(now, down));
 +    uint32_t since = 0;
 +    if (key_state[i] == KEY_RELEASED) {
 +        uint32_t up = up_at[i];
 +        uint32_t up_start = (int32_t)(up - (down + FLASH_MIN_HOLD_MS)) > 0 ? up : down + FLASH_MIN_HOLD_MS;
-+        since = scaled_ms(elapsed(now, up_start));
++        since = lilac_scaled_ms(elapsed(now, up_start));
 +        if (since >= FLASH_FADE_MS && age >= FLASH_SPIKE_MS) {
 +            key_state[i] = KEY_IDLE;
 +            return;
@@ -392,11 +434,11 @@ index 00000000..f13ce12e
 +        int32_t m = x < 4 * 65536 - x ? x : 4 * 65536 - x;
 +        m = m < 0 ? 0 : (m > 65536 ? 65536 : m);
 +        uint32_t s = 65536 - m; /* 0..65536 in sRGB */
-+        out[c] = srgb_to_linear[s >= 65536 ? 255 : (s * 255 + 32768) >> 16];
++        out[c] = lilac_srgb_to_linear[s >= 65536 ? 255 : (s * 255 + 32768) >> 16];
 +    }
 +}
 +
-+static uint8_t linear_to_srgb(uint32_t v) {
++uint8_t lilac_linear_to_srgb(uint32_t v) {
 +    if (v >= 65535) {
 +        return 255;
 +    }
@@ -404,13 +446,13 @@ index 00000000..f13ce12e
 +    uint8_t lo = 0, hi = 255;
 +    while (lo < hi) {
 +        uint8_t mid = lo + (hi - lo) / 2;
-+        if (srgb_to_linear[mid] < v) {
++        if (lilac_srgb_to_linear[mid] < v) {
 +            lo = mid + 1;
 +        } else {
 +            hi = mid;
 +        }
 +    }
-+    if (lo > 0 && v - srgb_to_linear[lo - 1] < srgb_to_linear[lo] - v) {
++    if (lo > 0 && v - lilac_srgb_to_linear[lo - 1] < lilac_srgb_to_linear[lo] - v) {
 +        lo--;
 +    }
 +    return lo;
@@ -423,8 +465,8 @@ index 00000000..f13ce12e
 +    HSV base_hsv = rgb_matrix_config.hsv;
 +    base_hsv.v = 255;
 +    RGB base_rgb = rgb_matrix_hsv_to_rgb(base_hsv);
-+    const int32_t base_lin[3] = {srgb_to_linear[base_rgb.r], srgb_to_linear[base_rgb.g],
-+                                 srgb_to_linear[base_rgb.b]};
++    const int32_t base_lin[3] = {lilac_srgb_to_linear[base_rgb.r], lilac_srgb_to_linear[base_rgb.g],
++                                 lilac_srgb_to_linear[base_rgb.b]};
 +
 +    /* The spectrum wave's strength e (Q8) and how far it has turned. */
 +    uint32_t egg_e = 0, egg_s = 0;
@@ -433,8 +475,8 @@ index 00000000..f13ce12e
 +        if (egg_s >= EGG_MS) {
 +            egg_on = false;
 +        } else {
-+            uint32_t in = smooth_q8((egg_s * 256) / EGG_IN_MS);
-+            uint32_t out = smooth_q8(((EGG_MS - egg_s) * 256) / EGG_OUT_MS);
++            uint32_t in = lilac_smooth_q8((egg_s * 256) / EGG_IN_MS);
++            uint32_t out = lilac_smooth_q8(((EGG_MS - egg_s) * 256) / EGG_OUT_MS);
 +            egg_e = (in * out) >> 8;
 +        }
 +    }
@@ -448,16 +490,16 @@ index 00000000..f13ce12e
 +    int32_t hit_front[LED_HITS_TO_REMEMBER];
 +    uint32_t hit_fade[LED_HITS_TO_REMEMBER];
 +    for (uint8_t j = 0; j < hits; j++) {
-+        uint32_t t = scaled_ms(g_last_hit_tracker.tick[j]);
++        uint32_t t = lilac_scaled_ms(g_last_hit_tracker.tick[j]);
 +        hit_t[j] = t;
 +        hit_fade[j] = 0;
-+        if (t >= RIPPLE_MS || !is_lit(g_last_hit_tracker.index[j])) {
++        if (t >= RIPPLE_MS || !lilac_is_lit(g_last_hit_tracker.index[j])) {
 +            continue;
 +        }
 +        hit_front[j] = (int32_t)((t * RIPPLE_SPEED_Q8) / 1000);
 +        /* 2.2 * (1 - t / 1.7)^1.5 */
 +        uint32_t p = 65536 - (t * 65536) / RIPPLE_MS;
-+        uint32_t p15 = (p * isqrt32(p << 8)) >> 12; /* p * sqrt(p), Q16 */
++        uint32_t p15 = (p * lilac_isqrt32(p << 8)) >> 12; /* p * sqrt(p), Q16 */
 +        hit_fade[j] = (RIPPLE_STRENGTH_Q8 * p15) >> 16;
 +    }
 +
@@ -468,9 +510,9 @@ index 00000000..f13ce12e
 +            acc[c] = (base_lin[c] * base_w) >> 8;
 +        }
 +
-+        if (is_lit(i)) {
++        if (lilac_is_lit(i)) {
 +            uint32_t spike, hold;
-+            flash_weight(i, now, &spike, &hold);
++            lilac_flash_weight(i, now, &spike, &hold);
 +            if (spike || hold) {
 +                for (uint8_t c = 0; c < 3; c++) {
 +                    acc[c] += (flash_lin[c] * spike + (uint32_t)sweep_lin[0][c] * hold) >> 8;
@@ -483,7 +525,7 @@ index 00000000..f13ce12e
 +                }
 +                int32_t dx = ((int32_t)g_led_config.point[i].x - g_last_hit_tracker.x[j]) * KU_X_Q8 >> 8;
 +                int32_t dy = ((int32_t)g_led_config.point[i].y - g_last_hit_tracker.y[j]) * KU_Y_Q8 >> 8;
-+                int32_t d = (int32_t)isqrt32((uint32_t)(dx * dx + dy * dy));
++                int32_t d = (int32_t)lilac_isqrt32((uint32_t)(dx * dx + dy * dy));
 +                int32_t x = d - hit_front[j];
 +                if (x > 3 * RIPPLE_FRONT_Q8 || -x > 3 * RIPPLE_TAIL_Q8) {
 +                    continue;
@@ -501,7 +543,7 @@ index 00000000..f13ce12e
 +                    sw = 512;
 +                }
 +                uint8_t seg = sw >= 256 ? 1 : 0;
-+                int32_t f = (int32_t)smooth_q8(sw - seg * 256);
++                int32_t f = (int32_t)lilac_smooth_q8(sw - seg * 256);
 +                for (uint8_t c = 0; c < 3; c++) {
 +                    int32_t a = sweep_lin[seg][c], b = sweep_lin[seg + 1][c];
 +                    int32_t col = a + (((b - a) * f) >> 8);
@@ -520,9 +562,9 @@ index 00000000..f13ce12e
 +        }
 +
 +        uint8_t v = rgb_matrix_config.hsv.v;
-+        zmk_rgb_matrix_set_color(i, scale8(linear_to_srgb(acc[0]), v),
-+                                 scale8(linear_to_srgb(acc[1]), v),
-+                                 scale8(linear_to_srgb(acc[2]), v));
++        zmk_rgb_matrix_set_color(i, scale8(lilac_linear_to_srgb(acc[0]), v),
++                                 scale8(lilac_linear_to_srgb(acc[1]), v),
++                                 scale8(lilac_linear_to_srgb(acc[2]), v));
 +    }
 +    return zmk_rgb_matrix_check_finished_leds(led_max);
 +}
@@ -532,26 +574,497 @@ index 00000000..f13ce12e
 +bool lilac_rings(effect_params_t *params) { return lilac_render(params, false); }
 +
 +#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
+diff --git a/app/src/rgb/lilac_scenes.c b/app/src/rgb/lilac_scenes.c
+new file mode 100644
+index 00000000..dc7efe0a
+--- /dev/null
++++ b/app/src/rgb/lilac_scenes.c
+@@ -0,0 +1,449 @@
++/*
++ * The Lilac scene effects: one backlight for each of the room's lighting scenes, after Lilac Ripple
++ * and Lilac Rings (effect ids 27 to 34).
++ *
++ *   Lilac Glow     a steady color (the Launcher's hue and saturation) and nothing else until a key
++ *                  is pressed: the key brightens toward a lighter tint and its neighbors glow softly
++ *   Lilac Drift    deep purple and rose flowing slowly across the board in a diagonal wave
++ *   Lilac Candle   warm amber, redder low and golden high, breathing slowly with a soft flicker
++ *   Lilac Ember    dark coals: every key glows deep red to orange and back on its own slow time
++ *   Lilac Sunrise  the light rises from the bottom row to the top over about 40 s, deep red to
++ *                  orange to gold to a pale warm top, then holds with a gentle shimmer
++ *   Lilac Sunset   a horizon: magenta and pink at the top, coral and orange at the bottom, swaying
++ *   Lilac Rain     a dark navy board with blue drops falling down the rows
++ *   Lilac Aurora   green, teal and purple curtains, bright at the top, waving slowly
++ *
++ * Everything but Glow uses its own colors, so the Launcher's hue and saturation don't change it.
++ * Speed scales time as in Lilac Ripple (0.5x at 0, 1x at 127, 1.5x at 255) and the brightness
++ * scales the result. Colors are mixed in linear light with integer math (lilac.h).
++ */
++
++#include "rgb_matrix.h"
++
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++
++#include <zephyr/kernel.h>
++
++#include "lilac.h"
++
++#ifdef CONFIG_KEYCHRON_RGB_ENABLE
++#define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
++    zmk_rgb_matrix_region_set_color(params->region, i, r, g, b)
++#endif
++
++/* One key unit in LED space, as in lilac_ripple.c. */
++#define KU_X_Q8 4468
++#define KU_Y_Q8 5699
++/* The board's LED space: x 0 to 224, y 0 (top row) to 64 (bottom row). */
++#define BOARD_W 224
++#define BOARD_H 64
++
++typedef struct {
++    uint8_t r, g, b;
++} srgb_t;
++
++/* Milliseconds since boot at the Launcher's speed (wraps after about 49 days of it). */
++static uint32_t scene_time(void) {
++    return (uint32_t)(((uint64_t)g_rgb_timer * (64 + ((uint32_t)rgb_matrix_config.speed + 1) / 2)) >> 7);
++}
++
++/* Where t is in a cycle of period_ms, 0..65535. */
++static uint32_t phase(uint32_t t, uint32_t period_ms) {
++    return (uint32_t)(((uint64_t)(t % period_ms) << 16) / period_ms);
++}
++
++/* A smooth wave over a cycle (0..65535, wrapping): 0 at 0, 256 half way. */
++static uint32_t wave_q8(uint32_t p) {
++    p &= 0xFFFF;
++    uint32_t tri = p < 32768 ? p * 2 : (65535 - p) * 2;
++    return lilac_smooth_q8(tri >> 8);
++}
++
++static uint32_t mix32(uint32_t x) {
++    x ^= x >> 16;
++    x *= 0x7feb352dU;
++    x ^= x >> 15;
++    x *= 0x846ca68bU;
++    x ^= x >> 16;
++    return x;
++}
++
++/* Smooth value noise, 0..255: a new random level every period_ms, eased between. */
++static uint32_t noise_q8(uint32_t seed, uint32_t t, uint32_t period_ms) {
++    uint32_t n = t / period_ms;
++    uint32_t f = ((t % period_ms) * 256) / period_ms;
++    int32_t a = (int32_t)(mix32(seed * 0x9E3779B9U + n) & 0xFF);
++    int32_t b = (int32_t)(mix32(seed * 0x9E3779B9U + n + 1) & 0xFF);
++    return (uint32_t)(a + (((b - a) * (int32_t)lilac_smooth_q8(f)) >> 8));
++}
++
++static inline uint32_t clamp_q8(int32_t x) { return x < 0 ? 0 : (x > 256 ? 256 : (uint32_t)x); }
++
++/* (1 - min(a / span, 1)) in Q8. */
++static inline uint32_t left_q8(uint32_t a, uint32_t span) {
++    return a >= span ? 0 : 256 - (a * 256) / span;
++}
++
++static void to_linear(srgb_t c, uint32_t out[3]) {
++    out[0] = lilac_srgb_to_linear[c.r];
++    out[1] = lilac_srgb_to_linear[c.g];
++    out[2] = lilac_srgb_to_linear[c.b];
++}
++
++/* The color at pos (0..256) along n evenly spaced stops, mixed in linear light. */
++static void gradient(const srgb_t *stops, uint8_t n, uint32_t pos, uint32_t out[3]) {
++    uint32_t span = (pos > 256 ? 256 : pos) * (n - 1);
++    uint32_t k = span >> 8, f = span & 0xFF;
++    if (k >= (uint32_t)(n - 1)) {
++        k = n - 2;
++        f = 256;
++    }
++    uint32_t a[3], b[3];
++    to_linear(stops[k], a);
++    to_linear(stops[k + 1], b);
++    for (uint8_t c = 0; c < 3; c++) {
++        out[c] = (uint32_t)((int32_t)a[c] + ((((int32_t)b[c] - (int32_t)a[c]) * (int32_t)f) >> 8));
++    }
++}
++
++/* LED i's color: linear light, clamped, then scaled by the Launcher's brightness. */
++static void put(effect_params_t *params, uint8_t i, const uint32_t acc[3]) {
++    uint8_t v = rgb_matrix_config.hsv.v;
++    zmk_rgb_matrix_set_color(i, scale8(lilac_linear_to_srgb(acc[0]), v),
++                             scale8(lilac_linear_to_srgb(acc[1]), v),
++                             scale8(lilac_linear_to_srgb(acc[2]), v));
++    (void)params;
++}
++
++static void put_dark(effect_params_t *params, uint8_t i) {
++    zmk_rgb_matrix_set_color(i, 0, 0, 0);
++    (void)params;
++}
++
++/* How far up the board LED i is, 0 (bottom row) to 256 (top row). */
++static uint32_t height_q8(uint8_t i) {
++    uint32_t y = g_led_config.point[i].y;
++    return y >= BOARD_H ? 0 : ((BOARD_H - y) * 256) / BOARD_H;
++}
++
++/* --- Lilac Glow ------------------------------------------------------------------------------ */
++
++/* The base sits at 0.6 in linear light so a pressed key has room to brighten above it. */
++#define GLOW_BASE_Q8 154
++/* A pressed key's spike and hold, and its neighbors' glow over 0.9 s out to 2 key units. */
++#define GLOW_SPIKE_Q8 200
++#define GLOW_HOLD_Q8 140
++#define GLOW_HALO_Q8 96
++#define GLOW_HALO_MS 900
++
++bool lilac_glow(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t now = g_rgb_timer;
++
++    HSV hsv = rgb_matrix_config.hsv;
++    hsv.v = 255;
++    RGB base_rgb = rgb_matrix_hsv_to_rgb(hsv);
++    hsv.s /= 3;
++    RGB tint_rgb = rgb_matrix_hsv_to_rgb(hsv);
++    uint32_t base[3], tint[3];
++    to_linear((srgb_t){base_rgb.r, base_rgb.g, base_rgb.b}, base);
++    to_linear((srgb_t){tint_rgb.r, tint_rgb.g, tint_rgb.b}, tint);
++
++    uint8_t hits = g_last_hit_tracker.count;
++    uint32_t fade[LED_HITS_TO_REMEMBER];
++    for (uint8_t j = 0; j < hits; j++) {
++        uint32_t f = left_q8(lilac_scaled_ms(g_last_hit_tracker.tick[j]), GLOW_HALO_MS);
++        fade[j] = lilac_is_lit(g_last_hit_tracker.index[j]) ? (f * f) >> 8 : 0;
++    }
++
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t spike, hold;
++        lilac_flash_weight(i, now, &spike, &hold);
++        uint32_t w = (spike * GLOW_SPIKE_Q8 + hold * GLOW_HOLD_Q8) >> 8;
++        for (uint8_t j = 0; j < hits; j++) {
++            if (!fade[j] || g_last_hit_tracker.index[j] == i) {
++                continue;
++            }
++            int32_t dx = ((int32_t)g_led_config.point[i].x - g_last_hit_tracker.x[j]) * KU_X_Q8 >> 8;
++            int32_t dy = ((int32_t)g_led_config.point[i].y - g_last_hit_tracker.y[j]) * KU_Y_Q8 >> 8;
++            uint32_t d = lilac_isqrt32((uint32_t)(dx * dx + dy * dy));
++            if (d >= 512) {
++                continue;
++            }
++            w += (fade[j] * lilac_smooth_q8(256 - d / 2) * GLOW_HALO_Q8) >> 16;
++        }
++        uint32_t acc[3];
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = ((base[c] * GLOW_BASE_Q8) >> 8) + ((tint[c] * (w > 512 ? 512 : w)) >> 8);
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Drift ----------------------------------------------------------------------------- */
++
++static const srgb_t drift_stops[2] = {{0x5a, 0x1f, 0xd6}, {0xd0, 0x24, 0x78}};
++
++bool lilac_drift(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    uint32_t flow = phase(t, 18000);
++    /* A slight breath over the whole board, 0.85 to 1. */
++    uint32_t breath = 218 + ((38 * wave_q8(phase(t, 9000))) >> 8);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t across = ((uint32_t)g_led_config.point[i].x * 65536) / 340 +
++                          ((uint32_t)g_led_config.point[i].y * 65536) / 260;
++        uint32_t acc[3];
++        gradient(drift_stops, 2, wave_q8(across - flow), acc);
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = (acc[c] * breath) >> 8;
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Candle ---------------------------------------------------------------------------- */
++
++static const srgb_t candle_stops[3] = {{0xff, 0x48, 0x08}, {0xff, 0x7a, 0x12}, {0xff, 0xa8, 0x38}};
++
++bool lilac_candle(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    /* A slow breath (5.6 s) with a soft flicker on top, about 0.45 to 0.95. */
++    int32_t level = 150 + (int32_t)((60 * wave_q8(phase(t, 5600))) >> 8) +
++                    (((int32_t)noise_q8(1, t, 280) - 128) * 22) / 128 +
++                    (((int32_t)noise_q8(2, t, 650) - 128) * 26) / 128;
++    uint32_t l = clamp_q8(level);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t li = (l * (232 + ((noise_q8(10 + i, t, 1400) * 24) >> 8))) >> 8;
++        uint32_t acc[3];
++        gradient(candle_stops, 3, height_q8(i), acc);
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = (acc[c] * li) >> 8;
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Ember ----------------------------------------------------------------------------- */
++
++static const srgb_t ember_stops[3] = {{0x1a, 0x02, 0x00}, {0x8c, 0x10, 0x00}, {0xff, 0x4a, 0x0a}};
++
++bool lilac_ember(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    uint32_t breath = 200 + ((56 * wave_q8(phase(t, 7000))) >> 8);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t period = 1800 + mix32(i * 77U + 5) % 1800;
++        uint32_t m = noise_q8(100 + i, t, period);
++        uint32_t acc[3];
++        gradient(ember_stops, 3, (((m * m) >> 8) * breath) >> 8, acc);
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Sunrise --------------------------------------------------------------------------- */
++
++static const srgb_t sunrise_stops[5] = {
++    {0xa0, 0x0c, 0x00}, {0xff, 0x3c, 0x00}, {0xff, 0x8c, 0x10}, {0xff, 0xc8, 0x60}, {0xff, 0xf0, 0xc8},
++};
++#define SUNRISE_MS 40000
++
++static uint32_t sunrise_at;
++
++bool lilac_sunrise(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    if (params->init) {
++        sunrise_at = g_rgb_timer;
++    }
++    uint32_t risen = lilac_scaled_ms(g_rgb_timer - sunrise_at);
++    uint32_t rise = lilac_smooth_q8(risen >= SUNRISE_MS ? 256 : (risen * 256) / SUNRISE_MS);
++    uint32_t t = scene_time();
++    uint32_t drift = phase(t, 8000);
++    /* The light's front climbs from below the bottom row to past the top. */
++    int32_t front = (int32_t)((rise * 410) >> 8) + 64;
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t h = height_q8(i);
++        uint32_t lit = lilac_smooth_q8(clamp_q8(front - (int32_t)h));
++        uint32_t shimmer = 236 + ((20 * wave_q8(drift + ((uint32_t)g_led_config.point[i].x * 65536) / 300)) >> 8);
++        uint32_t acc[3];
++        gradient(sunrise_stops, 5, (h * rise) >> 8, acc);
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = (((acc[c] * lit) >> 8) * shimmer) >> 8;
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Sunset ---------------------------------------------------------------------------- */
++
++static const srgb_t sunset_stops[4] = {
++    {0x9a, 0x1a, 0x8a}, {0xe0, 0x28, 0x7a}, {0xff, 0x4a, 0x3a}, {0xff, 0x70, 0x10},
++};
++
++bool lilac_sunset(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    uint32_t sway = phase(t, 16000);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        int32_t down = 256 - (int32_t)height_q8(i);
++        int32_t w = (int32_t)wave_q8(sway + ((uint32_t)g_led_config.point[i].x * 65536) / 448) - 128;
++        uint32_t acc[3];
++        gradient(sunset_stops, 4, clamp_q8(down + (w * 40) / 256), acc);
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Rain ------------------------------------------------------------------------------ */
++
++static const srgb_t rain_base = {0x04, 0x16, 0x3a};
++static const srgb_t rain_head = {0x8f, 0xd8, 0xff};
++static const srgb_t rain_tail = {0x1a, 0x60, 0xd0};
++#define RAIN_DROPS 12
++#define RAIN_TAIL 24 /* LED units behind the head */
++#define RAIN_AHEAD 4
++#define RAIN_HALF_W 12
++
++static struct {
++    uint32_t at; /* scene time it enters the top row */
++    uint8_t x;
++    uint8_t speed; /* LED units a second */
++} drops[RAIN_DROPS];
++static uint32_t rain_state = 1;
++
++static uint32_t rain_rand(void) {
++    rain_state = mix32(rain_state + 0x9E3779B9U);
++    return rain_state;
++}
++
++/* How far below the top row the drop's head is now (negative: still to come). */
++static int32_t drop_y(uint8_t d, uint32_t t) {
++    int32_t dt = (int32_t)(t - drops[d].at);
++    /* Long gone (the effect was off): far below the board, so it starts again. */
++    if (dt > 100000) {
++        dt = 100000;
++    }
++    return dt < -100000 ? -100000 : (dt * (int32_t)drops[d].speed) / 1000;
++}
++
++bool lilac_rain(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    if (params->init || params->iter == 0) {
++        for (uint8_t d = 0; d < RAIN_DROPS; d++) {
++            if (params->init || drop_y(d, t) > BOARD_H + RAIN_TAIL) {
++                drops[d].at = t + rain_rand() % (params->init ? 2400 : 1200);
++                /* Down a key's column: the x of a random key. */
++                uint8_t k = rain_rand() % RGB_MATRIX_LED_COUNT;
++                drops[d].x = g_led_config.point[lilac_is_lit(k) ? k : 0].x;
++                drops[d].speed = 50 + rain_rand() % 30;
++            }
++        }
++    }
++    uint32_t base[3], head[3], tail[3];
++    to_linear(rain_base, base);
++    to_linear(rain_head, head);
++    to_linear(rain_tail, tail);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t acc[3] = {base[0], base[1], base[2]};
++        for (uint8_t d = 0; d < RAIN_DROPS; d++) {
++            int32_t dx = (int32_t)g_led_config.point[i].x - drops[d].x;
++            if (dx < 0) {
++                dx = -dx;
++            }
++            if (dx >= RAIN_HALF_W) {
++                continue;
++            }
++            int32_t dy = drop_y(d, t) - (int32_t)g_led_config.point[i].y;
++            if (dy < -RAIN_AHEAD || dy >= RAIN_TAIL) {
++                continue;
++            }
++            uint32_t v = dy < 0 ? (uint32_t)(RAIN_AHEAD + dy) * 256 / RAIN_AHEAD
++                                : (uint32_t)(RAIN_TAIL - dy) * 256 / RAIN_TAIL;
++            v = (v * v) >> 8;
++            uint32_t w = (lilac_smooth_q8(256 - (uint32_t)dx * 256 / RAIN_HALF_W) * v) >> 8;
++            uint32_t f = dy <= 0 ? 0 : (uint32_t)dy * 256 / RAIN_TAIL;
++            for (uint8_t c = 0; c < 3; c++) {
++                int32_t col = (int32_t)head[c] + ((((int32_t)tail[c] - (int32_t)head[c]) * (int32_t)f) >> 8);
++                acc[c] += ((uint32_t)col * w) >> 8;
++            }
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++/* --- Lilac Aurora ---------------------------------------------------------------------------- */
++
++static const srgb_t aurora_stops[3] = {{0x10, 0xe0, 0x60}, {0x10, 0xc0, 0xa0}, {0x7a, 0x28, 0xe0}};
++
++bool lilac_aurora(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    uint32_t t = scene_time();
++    uint32_t p_edge = phase(t, 11000), p_ray1 = phase(t, 7000), p_ray2 = phase(t, 13000);
++    uint32_t p_hue = phase(t, 23000);
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            put_dark(params, i);
++            continue;
++        }
++        uint32_t xp = ((uint32_t)g_led_config.point[i].x * 65536) / BOARD_W;
++        int32_t y = g_led_config.point[i].y;
++        /* The curtain's lower edge waves between 28 and 58; above it the light is full. */
++        int32_t edge = 28 + (int32_t)((wave_q8(xp + xp / 3 + p_edge) * 30) >> 8);
++        uint32_t fall = lilac_smooth_q8(clamp_q8(((edge - y) * 256) / 22 + 64));
++        uint32_t rays = 90 + ((((wave_q8(3 * xp - p_ray1) * wave_q8(2 * xp + p_ray2)) >> 8) * 166) >> 8);
++        uint32_t acc[3];
++        gradient(aurora_stops, 3, wave_q8((xp * 7) / 10 + p_hue + (uint32_t)y * 364), acc);
++        uint32_t k = (fall * rays) >> 8;
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = (acc[c] * k) >> 8;
++        }
++        put(params, i, acc);
++    }
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
 diff --git a/app/src/rgb/rgb_effects.c b/app/src/rgb/rgb_effects.c
-index b00e3b35..48c547cf 100644
+index b00e3b35..537decf2 100644
 --- a/app/src/rgb/rgb_effects.c
 +++ b/app/src/rgb/rgb_effects.c
-@@ -34,6 +34,8 @@ bool led_eff_indicators(effect_params_t *params);
+@@ -34,6 +34,16 @@ bool led_eff_indicators(effect_params_t *params);
  
  bool mixed_rgb(effect_params_t *params);
  bool per_key_rgb(effect_params_t *params);
 +bool lilac_ripple(effect_params_t *params);
 +bool lilac_rings(effect_params_t *params);
++bool lilac_glow(effect_params_t *params);
++bool lilac_drift(effect_params_t *params);
++bool lilac_candle(effect_params_t *params);
++bool lilac_ember(effect_params_t *params);
++bool lilac_sunrise(effect_params_t *params);
++bool lilac_sunset(effect_params_t *params);
++bool lilac_rain(effect_params_t *params);
++bool lilac_aurora(effect_params_t *params);
  
  #ifdef CONFIG_KEYCHRON_RGB_ENABLE
  #define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
-@@ -117,6 +119,10 @@ rgb_effect_func rgb_effect_funcs[] = {
+@@ -117,6 +127,18 @@ rgb_effect_func rgb_effect_funcs[] = {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      mixed_rgb,
  #endif
 +#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +    lilac_ripple,
 +    lilac_rings,
++    lilac_glow,
++    lilac_drift,
++    lilac_candle,
++    lilac_ember,
++    lilac_sunrise,
++    lilac_sunset,
++    lilac_rain,
++    lilac_aurora,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
@@ -572,31 +1085,41 @@ index 6c1105a3..1490ce87 100644
      void process_rgb_matrix_typing_heatmap(uint8_t row, uint8_t col);
      if (pressed) {
 diff --git a/app/src/rgb/rgb_matrix_conf.h b/app/src/rgb/rgb_matrix_conf.h
-index 0c924313..5c0cede5 100644
+index 0c924313..e983b62f 100644
 --- a/app/src/rgb/rgb_matrix_conf.h
 +++ b/app/src/rgb/rgb_matrix_conf.h
-@@ -29,6 +29,9 @@
+@@ -29,6 +29,11 @@
  #define ENABLE_RGB_EFFECT_MIXED_RGB   // 23
  #define ENABLE_RGB_EFFECT_PER_KEY_RGB // 24
  #endif
 +#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
-+#define ENABLE_RGB_EFFECT_LILAC_RIPPLE // after the stock effects (25 with Keychron RGB, then Lilac Rings 26)
++// After the stock effects: 25 Lilac Ripple and 26 Lilac Rings (with Keychron RGB), then the scene
++// effects 27 to 34 (lilac_scenes.c).
++#define ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +#endif
  // #define ENABLE_RGB_EFFECT_RUN                       //23
  
  enum rgb_effects {
-@@ -105,6 +108,10 @@ enum rgb_effects {
+@@ -105,6 +110,18 @@ enum rgb_effects {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      RGB_EFFECT_MIXED_RGB,
  #endif
 +#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +    RGB_EFFECT_LILAC_RIPPLE,
 +    RGB_EFFECT_LILAC_RINGS,
++    RGB_EFFECT_LILAC_GLOW,
++    RGB_EFFECT_LILAC_DRIFT,
++    RGB_EFFECT_LILAC_CANDLE,
++    RGB_EFFECT_LILAC_EMBER,
++    RGB_EFFECT_LILAC_SUNRISE,
++    RGB_EFFECT_LILAC_SUNSET,
++    RGB_EFFECT_LILAC_RAIN,
++    RGB_EFFECT_LILAC_AURORA,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
      RGB_EFFECT_RUN,
-@@ -118,9 +125,16 @@ enum rgb_effects {
+@@ -118,9 +135,16 @@ enum rgb_effects {
  #define RGB_MATRIX_VAL_STEP 20
  #define RGB_MATRIX_SPD_STEP 16
  #define RGB_MATRIX_DEFAULT_ON true
@@ -613,6 +1136,3 @@ index 0c924313..5c0cede5 100644
  #define RGB_MATRIX_DEFAULT_VAL RGB_MATRIX_MAXIMUM_BRIGHTNESS
  #define RGB_MATRIX_DEFAULT_SPD (UINT8_MAX / 2)
  #define RGB_MATRIX_LED_FLUSH_LIMIT 18 // 16
-diff --git a/app/tools/prepend_header/darwin-arm64/prepend_header b/app/tools/prepend_header/darwin-arm64/prepend_header
-old mode 100644
-new mode 100755

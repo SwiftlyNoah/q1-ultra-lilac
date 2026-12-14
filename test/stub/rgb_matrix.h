@@ -1,4 +1,4 @@
-/* Just enough of the firmware's RGB matrix for lilac_ripple.c to run on the Mac. */
+/* Just enough of the firmware's RGB matrix for lilac_ripple.c and lilac_scenes.c to run on the Mac. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -7,7 +7,11 @@
 #define LED_HITS_TO_REMEMBER 8
 #define LILAC_RIPPLE_KNOB_LED 14
 #define LILAC_RIPPLE_WORD_LEDS {65, 39, 46, 51}
-enum { RGB_EFFECT_LILAC_RIPPLE = 25, RGB_EFFECT_LILAC_RINGS = 26 };
+enum {
+    RGB_EFFECT_LILAC_RIPPLE = 25, RGB_EFFECT_LILAC_RINGS, RGB_EFFECT_LILAC_GLOW, RGB_EFFECT_LILAC_DRIFT,
+    RGB_EFFECT_LILAC_CANDLE, RGB_EFFECT_LILAC_EMBER, RGB_EFFECT_LILAC_SUNRISE, RGB_EFFECT_LILAC_SUNSET,
+    RGB_EFFECT_LILAC_RAIN, RGB_EFFECT_LILAC_AURORA,
+};
 typedef struct { uint8_t h, s, v; } HSV;
 typedef struct { uint8_t r, g, b; } RGB;
 typedef struct { uint8_t x, y; } led_point_t;

@@ -1,6 +1,6 @@
 # Lilac Ripple for the Keychron Q1 Ultra 8K
 
-Custom firmware for the **Keychron Q1 Ultra 8K (ANSI)** that adds two reactive RGB effects to
+Custom firmware for the **Keychron Q1 Ultra 8K (ANSI)** that adds two reactive RGB effects and eight scene effects to
 Keychron's own firmware. Everything else is Keychron's stock 1.0.2 firmware, built from their
 public ZMK source.
 
@@ -19,8 +19,20 @@ board.
 | --- | --- | --- |
 | 25 | **Lilac Ripple** | Every key holds a steady base color, set by the keyboard's hue and saturation. A pressed key flashes light lavender, and rings of light travel out from it key to key, shifting from lavender to pink to cyan as they fade. Rings from fast typing stack (the last eight presses), and the board settles back to the base color within about 2 seconds. |
 | 26 | **Lilac Rings** | The same flash and rings over a dark board, with no base fill. |
+| 27 | **Lilac Glow** | A steady color (the keyboard's hue and saturation) that only moves when you type: the pressed key brightens toward a lighter tint and its neighbors glow softly. |
+| 28 | **Lilac Drift** | Deep purple and rose flowing slowly across the board in a diagonal wave. |
+| 29 | **Lilac Candle** | Warm amber, redder low and golden high, breathing slowly with a soft flicker. |
+| 30 | **Lilac Ember** | Dark coals: every key glows deep red to orange and back on its own slow time. |
+| 31 | **Lilac Sunrise** | Light rises from the bottom row to the top over about 40 seconds, deep red through orange and gold to a pale warm top, then holds with a gentle shimmer. |
+| 32 | **Lilac Sunset** | A horizon: magenta and pink at the top, coral and orange at the bottom, swaying slowly. |
+| 33 | **Lilac Rain** | Blue drops falling down a dark navy board. |
+| 34 | **Lilac Aurora** | Green, teal and purple curtains, bright at the top, waving slowly. |
 
-In both, typing **n, o, a, h** in a row plays a spectrum wave across the whole board for about
+Effects 28 to 34 use their own colors, so hue and saturation don't change them.
+
+The scene effects (27 to 34) are in this source and build; release 1.0 has only 25 and 26.
+
+In Lilac Ripple and Lilac Rings, typing **n, o, a, h** in a row plays a spectrum wave across the whole board for about
 4.5 seconds.
 
 The usual controls still work: brightness scales everything, and speed runs the effect from half
@@ -28,7 +40,7 @@ to one and a half times its normal pace. The LED under the knob stays dark, as o
 After a factory reset the backlight starts on Lilac Ripple over purple (#5a1fd6, hue 183,
 saturation 218).
 
-The firmware reports its version as `v1.0.2-ZK-lilac`, so the Launcher and other tools can tell
+The firmware reports its version as `v1.0.2-ZK-lilac2` (`-lilac` before the scene effects), so the Launcher and other tools can tell
 it from Keychron's.
 
 ### What it looks like on the website
@@ -137,13 +149,13 @@ The snippet only changes the page you ran it in. Reloading the tab removes it.
 ## Use the effects
 
 Keychron Launcher's Backlight page builds its effect list from its own copy of the keyboard's
-definition, so it may not list effects 25 and 26. Either:
+definition, so it may not list effects 25 to 34. Either:
 
 - **Load the included definition.** In the Launcher's **Design** tab, load
   [`launcher/q1ultra_via_lilac.json`](launcher/q1ultra_via_lilac.json). The effect menu then
-  lists Lilac Ripple and Lilac Rings after Keychron's own effects.
+  lists the Lilac effects after Keychron's own.
 - **Set the effect by command.** The firmware speaks the VIA custom value protocol: the RGB matrix
-  is channel `3`, the effect is value id `2`. Set effect 25 (Lilac Ripple) or 26 (Lilac Rings),
+  is channel `3`, the effect is value id `2`. Set effect 25 (Lilac Ripple), 26 (Lilac Rings) or a scene effect (27 to 34),
   then save, with these raw HID reports:
 
   | Report | Meaning |
@@ -172,7 +184,7 @@ The release image is built from this repository with `build.sh`. You need:
 ```sh
 ./build.sh setup   # once: Python tools, the Zephyr SDK and the sources, with the patch applied
 ./build.sh         # builds out/q1-ultra-8k-ansi-lilac.bin and a stock image to compare
-test/run.sh        # runs both effects on the host against a stub of the RGB matrix
+test/run.sh        # runs the effects on the host against a stub of the RGB matrix
 ```
 
 Everything stays inside the repository folder (`.venv`, `.sdk`, `ws`, `build`, `out`), all of it
@@ -180,8 +192,8 @@ ignored by git.
 
 `setup` clones [Keychron/zmk](https://github.com/Keychron/zmk) at commit `7f8d167` (branch
 `rtl8762g`), applies [`patches/lilac-ripple.patch`](patches/lilac-ripple.patch), and pins Keychron's
-Zephyr fork and Realtek HAL to the commits the release was built from. The effect lives in
-`app/src/rgb/lilac_ripple.c` in the patch, behind `CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE`
+Zephyr fork and Realtek HAL to the commits the release was built from. The effects live in
+`app/src/rgb/lilac_ripple.c` and `app/src/rgb/lilac_scenes.c` in the patch, behind `CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE`
 ([`lilac.conf`](lilac.conf)); without it the same tree builds Keychron's stock firmware. The patch
 also fixes Keychron's build so their header tool is picked by the build machine rather than the
 target, which lets it build on a Mac at all.
