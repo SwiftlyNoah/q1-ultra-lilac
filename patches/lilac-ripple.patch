@@ -35,10 +35,10 @@ index 884b3d3e..4e9fa321 100644
  )
  add_dependencies(rtk_post_build zephyr_final)
 diff --git a/app/Kconfig b/app/Kconfig
-index b6776f0d..98c86f59 100644
+index b6776f0d..894d71c8 100644
 --- a/app/Kconfig
 +++ b/app/Kconfig
-@@ -674,6 +674,17 @@ config LAUNCHER_USER_SET_DEBOUNCE
+@@ -674,6 +674,18 @@ config LAUNCHER_USER_SET_DEBOUNCE
      default n
  endif
  
@@ -50,8 +50,9 @@ index b6776f0d..98c86f59 100644
 +      base color, key flashes and rings that travel out from each press. The
 +      shield's rgb_index.h must define LILAC_RIPPLE_KNOB_LED and
 +      LILAC_RIPPLE_WORD_LEDS. Also adds the Lilac scene effects (Glow, Drift,
-+      Candle, Ember, Sunrise, Sunset, Rain, Aurora). The firmware version string
-+      gains "-lilac2".
++      Candle, Ember, Sunrise, Sunset, Rain, Aurora) and Lilac Burst, a party
++      of fireworks, sparks and beat flashes. The firmware version string gains
++      "-lilac3".
 +
  config ZMK_SSD1306
      bool "enable ssd1306 display"
@@ -90,17 +91,18 @@ index c56aec84..8ec20fcf 100644
          break;
  
 diff --git a/app/src/launcher/launcher.h b/app/src/launcher/launcher.h
-index faaf35c0..03ddbe7e 100644
+index faaf35c0..fbcc9aa7 100644
 --- a/app/src/launcher/launcher.h
 +++ b/app/src/launcher/launcher.h
-@@ -245,7 +245,13 @@ enum {
+@@ -245,7 +245,14 @@ enum {
  
  #define VER_STR1(a1, a2, a3, a4) "v" #a1 "." #a2 "." #a3 "-" a4
  #define VER_STR(a1, a2, a3, a4) VER_STR1(a1, a2, a3, a4)
 +#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
 +/* Marks the custom build so host tools can tell it from Keychron's. */
-+/* "lilac2": with the scene effects 27 to 34 (host tools check for it before using them). */
-+#define EXTRAVERSION "ZK-lilac2"
++/* "lilac2": with the scene effects 27 to 34; "lilac3": also 35 Lilac Burst (host tools check for
++ * them before using those effects). */
++#define EXTRAVERSION "ZK-lilac3"
 +#else
  #define EXTRAVERSION "ZK"
 +#endif
@@ -108,10 +110,10 @@ index faaf35c0..03ddbe7e 100644
      VER_STR(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL, EXTRAVERSION)
  #define LAUNCHER_FIRMWARE_VERSION                                                                  \
 diff --git a/app/src/launcher/q1ultra_via_20250915.json b/app/src/launcher/q1ultra_via_20250915.json
-index 7306a21d..c3a54edc 100644
+index 7306a21d..268ef27f 100644
 --- a/app/src/launcher/q1ultra_via_20250915.json
 +++ b/app/src/launcher/q1ultra_via_20250915.json
-@@ -43,7 +43,17 @@
+@@ -43,7 +43,18 @@
                  ["Reactive Multiwide", 19],
                  ["Reactive Multinexus", 20],
                  ["Splash", 21],
@@ -126,19 +128,20 @@ index 7306a21d..c3a54edc 100644
 +                ["Lilac Sunrise", 31],
 +                ["Lilac Sunset", 32],
 +                ["Lilac Rain", 33],
-+                ["Lilac Aurora", 34]
++                ["Lilac Aurora", 34],
++                ["Lilac Burst", 35]
                ]
              },
              {
 diff --git a/app/src/rgb/CMakeLists.txt b/app/src/rgb/CMakeLists.txt
-index 6bc750c6..eee284f7 100644
+index 6bc750c6..d0847700 100644
 --- a/app/src/rgb/CMakeLists.txt
 +++ b/app/src/rgb/CMakeLists.txt
 @@ -1,6 +1,7 @@
  target_sources(app PRIVATE rgb_effects.c)
  target_sources(app PRIVATE rgb_matrix.c)
  target_sources(app PRIVATE rgb_matrix_drivers.c)
-+target_sources_ifdef(CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE app PRIVATE lilac_ripple.c lilac_scenes.c)
++target_sources_ifdef(CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE app PRIVATE lilac_ripple.c lilac_scenes.c lilac_burst.c)
  add_subdirectory(lib8tion)
  add_subdirectory(keychron)
  zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR})
@@ -170,6 +173,207 @@ index 00000000..49f5a4b3
 +/* A pressed key's own light at `now`: the spike's and the hold's weights, Q8 (lilac_ripple_process
 + * tracks the keys in Lilac Ripple, Lilac Rings and Lilac Glow). */
 +void lilac_flash_weight(uint8_t i, uint32_t now, uint32_t *spike, uint32_t *hold);
+diff --git a/app/src/rgb/lilac_burst.c b/app/src/rgb/lilac_burst.c
+new file mode 100644
+index 00000000..8b8f74cf
+--- /dev/null
++++ b/app/src/rgb/lilac_burst.c
+@@ -0,0 +1,195 @@
++/*
++ * Lilac Burst (effect 35): a party on the board, made for a few seconds at a time (the room's party
++ * easter egg sets it for about 5 s) but fine to leave running.
++ *
++ *   - a dim electric blue base that kicks on every beat (125 bpm);
++ *   - on every beat the whole board flashes, hot pink, cyan, violet, then white on the fourth;
++ *   - fireworks: twice a beat a random key explodes into a ring of saturated color (cyan, magenta,
++ *     hot orange, hot pink, electric blue, violet) that races out across the board and fades,
++ *     leaving a faint glow inside it; the key itself flashes white as it goes off;
++ *   - white sparks twinkle on random keys.
++ *
++ * It starts with a beat the moment it is set (params->init), so the first frame is already a flash
++ * and a firework. Nothing is kept between frames but the start time: every firework and spark is
++ * worked out from the time and a hash, so the RAM it needs is a few bytes. Its colors are its own
++ * (the Launcher's hue and saturation don't change it); speed scales time as in the other Lilac
++ * effects and the brightness scales the result. Light is mixed in linear light (lilac.h).
++ */
++
++#include "rgb_matrix.h"
++
++#ifdef ENABLE_RGB_EFFECT_LILAC_RIPPLE
++
++#include <zephyr/kernel.h>
++
++#include "lilac.h"
++
++#ifdef CONFIG_KEYCHRON_RGB_ENABLE
++#define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
++    zmk_rgb_matrix_region_set_color(params->region, i, r, g, b)
++#endif
++
++/* One beat at 125 bpm; a firework every half beat. */
++#define BURST_BEAT_MS 480
++#define BURST_HALF_MS (BURST_BEAT_MS / 2)
++/* The beat's flash fades over this long. */
++#define BURST_FLASH_MS 140
++/* A firework's ring: how long it lives, how fast it travels (LED units a second) and how wide. */
++#define BURST_LIFE_MS 1100
++#define BURST_RING_SPEED 120
++#define BURST_RING_W 12
++/* The fireworks still alive at once: a new one every half beat, each living a little over two beats. */
++#define BURST_LIVE ((BURST_LIFE_MS + BURST_HALF_MS - 1) / BURST_HALF_MS + 1)
++/* Sparks: a key's chance (in 256) of a spark in each slot of BURST_SPARK_MS. */
++#define BURST_SPARK_MS 90
++#define BURST_SPARK_CHANCE 7
++/* LED space's y as x units (a key is 5699 / 4468 times as far apart in y as in x, in Q8). */
++#define BURST_Y_Q8 326
++
++typedef struct {
++    uint8_t r, g, b;
++} burst_rgb_t;
++
++/* Linear light, 0 to 65535 a channel, of the party colors. */
++static const uint16_t burst_palette[6][3] = {
++    {0, 41000, 65535},     /* cyan */
++    {65535, 0, 41000},     /* magenta */
++    {65535, 5500, 0},      /* hot orange */
++    {65535, 1000, 9000},   /* hot pink */
++    {2500, 9000, 65535},   /* electric blue */
++    {18000, 500, 65535},   /* violet */
++};
++/* The beat's flash, beat by beat: hot pink, cyan, violet, white. */
++static const uint16_t burst_flash[4][3] = {
++    {65535, 3000, 22000},
++    {4000, 50000, 65535},
++    {26000, 3000, 65535},
++    {65535, 65535, 65535},
++};
++/* The base: a dim electric blue, a little brighter on the beat. */
++static const uint16_t burst_base[3] = {300, 900, 6500};
++
++static uint32_t burst_at;
++
++static uint32_t burst_hash(uint32_t x) {
++    x ^= x >> 16;
++    x *= 0x7feb352dU;
++    x ^= x >> 15;
++    x *= 0x846ca68bU;
++    x ^= x >> 16;
++    return x;
++}
++
++/* (1 - a / span)^2 in Q8, 0 past the span. */
++static inline uint32_t burst_fade_q8(uint32_t a, uint32_t span) {
++    if (a >= span) {
++        return 0;
++    }
++    uint32_t l = 256 - (a * 256) / span;
++    return (l * l) >> 8;
++}
++
++/* The key a firework goes off at: any lit key, picked by the hash. */
++static uint8_t burst_key(uint32_t h) {
++    uint8_t k = (uint8_t)(h % RGB_MATRIX_LED_COUNT);
++    return lilac_is_lit(k) ? k : (uint8_t)((k + 1) % RGB_MATRIX_LED_COUNT);
++}
++
++bool lilac_burst(effect_params_t *params) {
++    RGB_MATRIX_USE_LIMITS(led_min, led_max);
++    if (params->init) {
++        burst_at = g_rgb_timer;
++    }
++    /* Time since it was set, at the Launcher's speed (0.5x to 1.5x). */
++    uint32_t t = (uint32_t)(((uint64_t)(uint32_t)(g_rgb_timer - burst_at) *
++                             (64 + ((uint32_t)rgb_matrix_config.speed + 1) / 2)) >> 7);
++
++    uint32_t beat = t / BURST_BEAT_MS, in_beat = t % BURST_BEAT_MS;
++    uint32_t flash = burst_fade_q8(in_beat, BURST_FLASH_MS);
++    /* The white beat's flash is the shortest, so the board is never white for long. */
++    if (beat % 4 == 3) {
++        flash = (flash * burst_fade_q8(in_beat, BURST_FLASH_MS / 2)) >> 8;
++    }
++    const uint16_t *fc = burst_flash[beat % 4];
++    uint32_t kick = 160 + ((96 * burst_fade_q8(in_beat, BURST_BEAT_MS)) >> 8);
++
++    /* The fireworks alive now: the newest is number `half`, each BURST_HALF_MS apart, each a little
++     * late (by up to 40 ms) so they don't land as a grid. */
++    uint32_t half = t / BURST_HALF_MS;
++    struct {
++        uint32_t age;
++        uint8_t x, y, color;
++    } fw[BURST_LIVE];
++    uint8_t n = 0;
++    for (uint32_t j = 0; j < BURST_LIVE && j <= half; j++) {
++        uint32_t k = half - j;
++        uint32_t h = burst_hash(k * 2654435761U + 0x1b873593U);
++        uint32_t start = k * BURST_HALF_MS + (k ? (h >> 24) % 40 : 0);
++        if (t < start || t - start >= BURST_LIFE_MS) {
++            continue;
++        }
++        uint8_t key = burst_key(h);
++        fw[n].age = t - start;
++        fw[n].x = g_led_config.point[key].x;
++        fw[n].y = g_led_config.point[key].y;
++        /* Round the palette backward, so two in a row always differ. */
++        fw[n].color = (uint8_t)((k * 5) % 6);
++        n++;
++    }
++    uint32_t spark_slot = t / BURST_SPARK_MS, in_spark = t % BURST_SPARK_MS;
++
++    for (uint8_t i = led_min; i < led_max; i++) {
++        RGB_MATRIX_TEST_LED_FLAGS();
++        if (!lilac_is_lit(i)) {
++            zmk_rgb_matrix_set_color(i, 0, 0, 0);
++            continue;
++        }
++        uint32_t acc[3];
++        for (uint8_t c = 0; c < 3; c++) {
++            acc[c] = ((uint32_t)burst_base[c] * kick) >> 8;
++            acc[c] += ((uint32_t)fc[c] * flash) >> 8;
++        }
++        for (uint8_t f = 0; f < n; f++) {
++            int32_t dx = (int32_t)g_led_config.point[i].x - fw[f].x;
++            int32_t dy = (((int32_t)g_led_config.point[i].y - fw[f].y) * BURST_Y_Q8) / 256;
++            uint32_t d = lilac_isqrt32((uint32_t)(dx * dx + dy * dy));
++            uint32_t r = (fw[f].age * BURST_RING_SPEED) / 1000;
++            /* Between a straight and a squared fade: bright for most of its run, then gone. */
++            uint32_t l = fw[f].age >= BURST_LIFE_MS ? 0 : 256 - (fw[f].age * 256) / BURST_LIFE_MS;
++            uint32_t fade = (l * (l + 256)) >> 9;
++            uint32_t off = d > r ? d - r : r - d;
++            /* The ring, and a faint glow left inside it. */
++            uint32_t w = off < BURST_RING_W ? (lilac_smooth_q8(256 - (off * 256) / BURST_RING_W) * 3) / 2 : 0;
++            if (d < r) {
++                w += 22;
++            }
++            w = (w * fade) >> 8;
++            const uint16_t *col = burst_palette[fw[f].color];
++            for (uint8_t c = 0; c < 3; c++) {
++                acc[c] += ((uint32_t)col[c] * w) >> 8;
++            }
++            /* The key it goes off at flashes white for a moment. */
++            if (d < 8) {
++                uint32_t core = burst_fade_q8(fw[f].age, 160);
++                for (uint8_t c = 0; c < 3; c++) {
++                    acc[c] += (65535U * core) >> 8;
++                }
++            }
++        }
++        /* A white spark now and then. */
++        if ((burst_hash(spark_slot * 131U + i * 7919U + 17U) & 0xFF) < BURST_SPARK_CHANCE) {
++            uint32_t s = burst_fade_q8(in_spark, BURST_SPARK_MS);
++            for (uint8_t c = 0; c < 3; c++) {
++                acc[c] += (60000U * s) >> 8;
++            }
++        }
++        uint8_t v = rgb_matrix_config.hsv.v;
++        zmk_rgb_matrix_set_color(i, scale8(lilac_linear_to_srgb(acc[0]), v),
++                                 scale8(lilac_linear_to_srgb(acc[1]), v),
++                                 scale8(lilac_linear_to_srgb(acc[2]), v));
++    }
++    (void)params;
++    return zmk_rgb_matrix_check_finished_leds(led_max);
++}
++
++#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
 diff --git a/app/src/rgb/lilac_ripple.c b/app/src/rgb/lilac_ripple.c
 new file mode 100644
 index 00000000..8e109055
@@ -1030,10 +1234,10 @@ index 00000000..dc7efe0a
 +
 +#endif /* ENABLE_RGB_EFFECT_LILAC_RIPPLE */
 diff --git a/app/src/rgb/rgb_effects.c b/app/src/rgb/rgb_effects.c
-index b00e3b35..537decf2 100644
+index b00e3b35..374062db 100644
 --- a/app/src/rgb/rgb_effects.c
 +++ b/app/src/rgb/rgb_effects.c
-@@ -34,6 +34,16 @@ bool led_eff_indicators(effect_params_t *params);
+@@ -34,6 +34,17 @@ bool led_eff_indicators(effect_params_t *params);
  
  bool mixed_rgb(effect_params_t *params);
  bool per_key_rgb(effect_params_t *params);
@@ -1047,10 +1251,11 @@ index b00e3b35..537decf2 100644
 +bool lilac_sunset(effect_params_t *params);
 +bool lilac_rain(effect_params_t *params);
 +bool lilac_aurora(effect_params_t *params);
++bool lilac_burst(effect_params_t *params);
  
  #ifdef CONFIG_KEYCHRON_RGB_ENABLE
  #define zmk_rgb_matrix_set_color(i, r, g, b)                                                       \
-@@ -117,6 +127,18 @@ rgb_effect_func rgb_effect_funcs[] = {
+@@ -117,6 +128,19 @@ rgb_effect_func rgb_effect_funcs[] = {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      mixed_rgb,
  #endif
@@ -1065,6 +1270,7 @@ index b00e3b35..537decf2 100644
 +    lilac_sunset,
 +    lilac_rain,
 +    lilac_aurora,
++    lilac_burst,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
@@ -1085,7 +1291,7 @@ index 6c1105a3..1490ce87 100644
      void process_rgb_matrix_typing_heatmap(uint8_t row, uint8_t col);
      if (pressed) {
 diff --git a/app/src/rgb/rgb_matrix_conf.h b/app/src/rgb/rgb_matrix_conf.h
-index 0c924313..e983b62f 100644
+index 0c924313..6f531149 100644
 --- a/app/src/rgb/rgb_matrix_conf.h
 +++ b/app/src/rgb/rgb_matrix_conf.h
 @@ -29,6 +29,11 @@
@@ -1094,13 +1300,13 @@ index 0c924313..e983b62f 100644
  #endif
 +#ifdef CONFIG_ZMK_RGB_EFFECT_LILAC_RIPPLE
 +// After the stock effects: 25 Lilac Ripple and 26 Lilac Rings (with Keychron RGB), then the scene
-+// effects 27 to 34 (lilac_scenes.c).
++// effects 27 to 34 (lilac_scenes.c) and 35 Lilac Burst (lilac_burst.c).
 +#define ENABLE_RGB_EFFECT_LILAC_RIPPLE
 +#endif
  // #define ENABLE_RGB_EFFECT_RUN                       //23
  
  enum rgb_effects {
-@@ -105,6 +110,18 @@ enum rgb_effects {
+@@ -105,6 +110,19 @@ enum rgb_effects {
  #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
      RGB_EFFECT_MIXED_RGB,
  #endif
@@ -1115,11 +1321,12 @@ index 0c924313..e983b62f 100644
 +    RGB_EFFECT_LILAC_SUNSET,
 +    RGB_EFFECT_LILAC_RAIN,
 +    RGB_EFFECT_LILAC_AURORA,
++    RGB_EFFECT_LILAC_BURST,
 +#endif
  
  #ifdef ENABLE_RGB_EFFECT_RUN
      RGB_EFFECT_RUN,
-@@ -118,9 +135,16 @@ enum rgb_effects {
+@@ -118,9 +136,16 @@ enum rgb_effects {
  #define RGB_MATRIX_VAL_STEP 20
  #define RGB_MATRIX_SPD_STEP 16
  #define RGB_MATRIX_DEFAULT_ON true

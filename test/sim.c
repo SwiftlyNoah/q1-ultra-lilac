@@ -1,7 +1,8 @@
 /* Runs the Lilac effects on the Mac: Lilac Ripple (25) and Lilac Rings (26) (the rest color, a
- * press, the fade back, and the "noah" spectrum wave), then the scene effects 27 to 34. Run it
- * with test/run.sh; `test/run.sh --preview DIR` also writes a picture of each scene effect over
- * time to DIR (PPM, one row of boards per effect). */
+ * press, the fade back, and the "noah" spectrum wave), then the scene effects 27 to 34 and Lilac
+ * Burst (35). Run it with test/run.sh; `test/run.sh --preview DIR` also writes a picture of each
+ * scene effect over time to DIR (scenes.ppm, one row of boards per effect) and of Burst's first
+ * five seconds (burst.ppm, a board every 330 ms, read left to right and down). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +32,7 @@ RGB rgb_matrix_hsv_to_rgb(HSV hsv) { /* QMK's hsv_to_rgb */
 bool lilac_ripple(effect_params_t *); bool lilac_rings(effect_params_t *);
 bool lilac_glow(effect_params_t *); bool lilac_drift(effect_params_t *); bool lilac_candle(effect_params_t *);
 bool lilac_ember(effect_params_t *); bool lilac_sunrise(effect_params_t *); bool lilac_sunset(effect_params_t *);
-bool lilac_rain(effect_params_t *); bool lilac_aurora(effect_params_t *);
+bool lilac_rain(effect_params_t *); bool lilac_aurora(effect_params_t *); bool lilac_burst(effect_params_t *);
 void lilac_ripple_process(uint8_t row, uint8_t col, bool pressed);
 
 static void press(uint8_t led) {
@@ -50,6 +51,7 @@ static void expect(int ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "
 static int same(RGB a, RGB b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
 
 static void scene_tests(const char *preview);
+static void burst_tests(const char *preview);
 
 int main(int argc, char **argv) {
     const char *preview = argc == 3 && strcmp(argv[1], "--preview") == 0 ? argv[2] : NULL;
@@ -93,6 +95,7 @@ int main(int argc, char **argv) {
         expect(back, "the wave ends and the board returns to rest");
     }
     scene_tests(preview);
+    burst_tests(preview);
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }
@@ -237,6 +240,101 @@ static void scene_tests(const char *preview) {
             fwrite(img, 3, (size_t)PW * shots * PH * 8, f);
             fclose(f);
             printf("wrote %s (rows: glow, drift, candle, ember, sunrise, sunset, rain, aurora)\n", path);
+        }
+        free(img);
+    }
+}
+
+/* --- Lilac Burst --- */
+
+static void burst_tests(const char *preview) {
+    rgb_matrix_config.mode = 35;
+    rgb_matrix_config.hsv = (HSV){183, 255, 255};
+    rgb_matrix_config.speed = 127;
+    g_last_hit_tracker.count = 0;
+    printf("Lilac burst (35)\n");
+    const uint32_t t0 = 700000;
+    frame_at(lilac_burst, t0, true);
+    int first = avg_lum();
+    RGB start[82];
+    memcpy(start, frame, sizeof start);
+    /* Five seconds, a frame every 20 ms: the knob, what moves, which hues show, how much is white. */
+    int knob_dark = 1, moving = 0, white = 0, lit = 0;
+    bool moved[82] = {0};
+    int hues[12] = {0};
+    for (uint32_t t = t0; t < t0 + 5000; t += 20) {
+        frame_at(lilac_burst, t, false);
+        if (frame[14].r || frame[14].g || frame[14].b) knob_dark = 0;
+        for (int i = 0; i < 82; i++) {
+            if (i == 14) continue;
+            RGB c = frame[i];
+            if (!same(start[i], c)) moved[i] = true;
+            int mx = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+            int mn = c.r < c.g ? (c.r < c.b ? c.r : c.b) : (c.g < c.b ? c.g : c.b);
+            lit++;
+            if (mn > 200) white++;
+            if (mx > 150 && mx - mn > 120) {
+                /* The hue, in twelve 30 degree bins. */
+                int d = mx - mn, h;
+                if (mx == c.r) h = 60 * (c.g - c.b) / d;
+                else if (mx == c.g) h = 120 + 60 * (c.b - c.r) / d;
+                else h = 240 + 60 * (c.r - c.g) / d;
+                hues[((h + 360) % 360) / 30]++;
+            }
+        }
+    }
+    for (int i = 0; i < 82; i++) moving += moved[i];
+    int bins = 0;
+    for (int k = 0; k < 12; k++) bins += hues[k] > 40;
+    printf("     first frame's mean %d; %d keys changed; %d of 12 hue bins; white %d of %d key frames\n",
+           first, moving, bins, white, lit);
+    expect(knob_dark, "burst: the knob's LED stays dark");
+    expect(first > 300, "burst: it opens on a flash");
+    expect(moving > 70, "burst: the whole board moves");
+    expect(bins >= 6, "burst: many saturated hues over 5 s");
+    expect(white * 100 < lit * 4, "burst: white is only a moment here and there");
+    /* Green and yellow (60 to 150 degrees) stay out of it. */
+    expect(hues[2] + hues[3] + hues[4] < (hues[0] + hues[10] + hues[11] + hues[6] + hues[7] + hues[8]) / 10,
+           "burst: party colors, no green or yellow");
+    /* The beat: the board is brighter just after each beat than between beats. */
+    int on_beat = 0;
+    for (int b = 0; b < 10; b++) {
+        frame_at(lilac_burst, t0 + b * 480 + 20, false);
+        int hi = avg_lum();
+        frame_at(lilac_burst, t0 + b * 480 + 330, false);
+        on_beat += hi > avg_lum() + 80;
+    }
+    printf("     brighter on the beat in %d of 10 beats\n", on_beat);
+    expect(on_beat >= 9, "burst: the board flashes on every beat");
+    /* Sustained: still moving and colorful a minute in, and a later start is no different. */
+    frame_at(lilac_burst, t0 + 60000, false);
+    int later = 0;
+    for (int i = 0; i < 82; i++) later += frame[i].r + frame[i].g + frame[i].b > 60;
+    expect(later > 40, "burst: still going a minute in");
+    rgb_matrix_config.hsv.v = 0;
+    frame_at(lilac_burst, t0 + 1000, false);
+    int dark = 1;
+    for (int i = 0; i < 82; i++) if (frame[i].r || frame[i].g || frame[i].b) dark = 0;
+    expect(dark, "burst: brightness 0 is dark");
+    rgb_matrix_config.hsv.v = 255;
+
+    if (preview) {
+        const int cols = 4, rows = 4;
+        uint8_t *img = calloc((size_t)PW * cols * PH * rows * 3, 1);
+        frame_at(lilac_burst, t0, true);
+        for (int k = 0; k < cols * rows; k++) {
+            /* Every 330 ms, so the shots land on and between beats. */
+            frame_at(lilac_burst, t0 + (uint32_t)k * 330, false);
+            draw(img, PW * cols, (k % cols) * PW, (k / cols) * PH);
+        }
+        char path[512];
+        snprintf(path, sizeof path, "%s/burst.ppm", preview);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            fprintf(f, "P6 %d %d 255\n", PW * cols, PH * rows);
+            fwrite(img, 3, (size_t)PW * cols * PH * rows, f);
+            fclose(f);
+            printf("wrote %s (a board every 330 ms from the start, left to right and down)\n", path);
         }
         free(img);
     }
